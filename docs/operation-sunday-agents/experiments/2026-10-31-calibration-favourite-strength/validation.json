@@ -1,0 +1,39 @@
+{
+  "record_version": 1,
+  "record_type": "validation",
+  "experiment_id": "2026-10-31-calibration-favourite-strength",
+  "recorded_at": "2026-10-31",
+  "agent_id": "backtesting-model-validation",
+  "payload": {
+    "research_agent_id": "autonomous-research-lab",
+    "experiment_record_sha256": "47ab989e4eb385445e355471fcb0464d3932ba6c9f78a2d6205631ce8bec3098",
+    "status": "rejected",
+    "independent": true,
+    "independence_basis": "Validator re-ran the pinned candidate (run.py sha256 a3a403c7...) at commit 0302a4e in the research worktree against the main checkout's archive, compared outputs field by field, and reviewed the code against the preregistration. Canonical record digest used (file-bytes sha256 85de11b5... also matched the orchestrator's value). Historical midweek-proxy study, not a prospective Thursday-lock test.",
+    "checks": {
+      "same_games": true,
+      "same_deadlines": false,
+      "same_scoring_rules": true,
+      "same_baseline_versions": true,
+      "leakage_passed": true,
+      "adequate_sample": true,
+      "feature_timestamps_verified": false,
+      "preregistration_honored": true,
+      "regression_tests_passed": true
+    },
+    "evidence": [
+      "Reproduction: rerun of run.py gave results.json identical to the recorded one except elapsed_seconds (9.4 vs 8.8); dataset fingerprint 839ea7ec... matched; original results.json (sha256 cf5f5dca...) restored after rerun.",
+      "Criterion 1 FAIL: held-out (2024-2026) SU log-loss gain, market+bin vs market curve = -0.00478 [-0.00875, -0.00062], 591 games, 39 weeks; Brier gain -0.00189 [-0.00370, +0.00006].",
+      "Criterion 2 point pass only: development (2016-2023) gain +0.00080 [-0.00149, +0.00296], 2084 games, 139 weeks.",
+      "Criterion 3 FAIL: held-out Deadeye+bin vs Deadeye-as-priced SU gain -0.00446 [-0.00804, -0.00066], 591 games.",
+      "Criterion 4 FAIL: held-out lined gain vs market -0.00159 [-0.00547, +0.00207], 592 games (threshold -0.001).",
+      "Same games: comparisons restricted to games with non-missing target, market and Deadeye probabilities; candidate and baseline scored on identical rows and weeks.",
+      "Leakage: corrections for season S fitted only on season < S (code line 37); scramble check passed, though it is weak (only the last held-out season is scrambled).",
+      "Per-bin p_boot is buggy: block_draws(weeks[kb]) returns subset-relative indices but they index the full arrays (lines 115-117). Disclosed by research, unused for decisions; bin CIs from cal.paired are unaffected.",
+      "Parity limits: midweek archive line is a proxy for the Thursday deadline; Deadeye inputs lack publication timestamps; lined target uses market line in place of the ACQL pool line. No accuracy, credited-pick or pool-payout analysis (none claimed).",
+      "Held-out seasons were previously viewed (2026-10-18 audit); this cannot rescue a positive result but does not weaken a negative one.",
+      "Regression: tests/test_calibration.py 25 passed in the worktree at 0302a4e."
+    ],
+    "decision": "Rejected (not supported). Preregistered criteria 1, 3 and 4 fail, reproduced exactly; the correction makes held-out straight-up chances significantly worse for both market and Deadeye. Deadline parity is proxy-only, but that cannot change a negative verdict. No production change; close this hypothesis family."
+  }
+}

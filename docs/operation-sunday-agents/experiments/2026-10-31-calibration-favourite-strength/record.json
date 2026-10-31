@@ -1,0 +1,239 @@
+{
+  "record_version": 1,
+  "record_type": "experiment",
+  "experiment_id": "2026-10-31-calibration-favourite-strength",
+  "recorded_at": "2026-10-31",
+  "agent_id": "autonomous-research-lab",
+  "payload": {
+    "status": "complete",
+    "hypothesis": "The market curve (and Deadeye built on it) misprices favourites differently by favourite strength, chiefly overrating narrow favourites (|line| < 3). A fixed, preregistered per-strength-bin log-odds intercept correction on the favourite's chance, fitted walk-forward on earlier seasons only, will lower held-out log loss versus the uncorrected curve. Straight-up (favourite wins) and pool-lined (favourite wins by at least ceil(|line|), exact line counts for the favourite) targets are fitted and scored separately.",
+    "objective": "Improve held-out log loss of the favourite's straight-up win chance (primary) without worsening the pool-lined chance; probability quality only, no pick or payout claim.",
+    "preregistration": {
+      "registered_at": "2026-10-31",
+      "protocol": "Midweek timing (archive's nearest-to-Thursday proxy), regular season, archive rows that pass data.check, Deadeye requires >= features.ENOUGH_MODELS models, ties excluded from straight-up target. Bins fixed in advance = calibration.STRENGTHS by |market line|: [0,3), [3,7), [7,10), [10,99); pick'em (line 0) assigned to bin 1 with home as favourite. For each season S, fit one intercept per bin (logistic offset fit, slope fixed at 1) on favourite-oriented log-odds from all seasons < S; a bin with < 200 prior games gets intercept 0. Apply to season S. Seasons: first WARM_UP=3 seasons fit-only; development = marked seasons except last 3; held-out = last 3 seasons (same split as calibration.timing). Corrections built separately for the market curve and for Deadeye-as-priced, and separately for straight-up and lined targets. No parameter, bin edge, minimum or split may change after results are visible. Screened but not run: H2 single home-side intercept (overlaps H1 because most narrow favourites are home); H3 global slope recalibration (already tested in the 2026-10-18 calibration audit, no gain) - excluded as an exhausted family.",
+      "primary_metric": "Held-out straight-up log-loss gain per game of 'market curve + bin correction' versus 'market curve, in use' (positive favours candidate), with a 95% week-clustered bootstrap interval (calibration.paired, 1000 whole-week draws, seed 2026).",
+      "success_criteria": "SUPPORT requires all of: (1) held-out primary gain > 0 with 95% CI lower bound > 0; (2) development gain on the same comparison > 0; (3) the Deadeye-corrected vs Deadeye-as-priced straight-up held-out gain >= 0 (point estimate); (4) lined-target held-out log-loss gain vs uncorrected market not below -0.001 per game (point). Per-bin held-out gains are secondary and judged with Holm correction across the 4 bins at familywise 0.05; no bin-level claim without it. Anything else = not supported (if (1) point > 0 but CI includes 0: inconclusive). Held-out seasons were already viewed by the 2026-10-18 calibration audit (prior exposure, flagged); a positive result therefore only justifies a prospective locked-week test, never promotion."
+    },
+    "candidate": {
+      "name": "Walk-forward favourite-strength bin intercept correction",
+      "source_commit": "0302a4e (worktree research/2026-10-31-calibration-favourite-strength)",
+      "artifact_sha256": "a3a403c7fbab042c9ea7961eae504c694a6e234e9da2ae958283596354054e7c",
+      "parameters": {
+        "bins_abs_line": [
+          [
+            0,
+            3
+          ],
+          [
+            3,
+            7
+          ],
+          [
+            7,
+            10
+          ],
+          [
+            10,
+            99
+          ]
+        ],
+        "min_prior_games_per_bin": 200,
+        "fit": "logistic intercept only, favourite log-odds offset",
+        "timing": "midweek",
+        "warm_up_seasons": 3,
+        "held_back_seasons": 3,
+        "bootstrap": "1000 whole-week draws, seed 2026",
+        "artifact": "acql/training/candidates/2026-10-31-calibration-favourite-strength/run.py (sha256 = artifact_sha256); results.json sha256 cf5f5dca2d5b7c08cb09e40e2ba743165f239015c1c9cb37957042dade26a432"
+      }
+    },
+    "dataset": {
+      "name": "Prediction Tracker archive joined with nflverse games (acql.training.data.history + check)",
+      "version": "local archive as on disk 2026-10-31",
+      "fingerprint": "sha256 over archive nfl*.csv + games.csv.gz bytes: 839ea7ece3f7f023cde20973e8453ba4c35583aa0464f525af187bdf6fa15ed1",
+      "source_files": [
+        "data/tracker/archive/nfl*.csv",
+        "data/nflverse/games.csv.gz"
+      ],
+      "season_range": "2013-2026 midweek archive rows; 2013-2015 fit-only, 2016-2023 development, 2024-2026 held out",
+      "feature_timestamps": "partial",
+      "feature_availability": [
+        {
+          "feature": "Market line at midweek",
+          "timestamp_source": "Archive timing label only",
+          "cutoff_verified": false,
+          "notes": "Midweek is a proxy for the Thursday pool deadline, not a per-game snapshot; non-point-in-time."
+        },
+        {
+          "feature": "Archived computer-model predictions (Deadeye input)",
+          "timestamp_source": "No publication timestamp per row",
+          "cutoff_verified": false,
+          "notes": "Cannot verify each value existed by the Thursday deadline; Deadeye results labelled non-point-in-time."
+        },
+        {
+          "feature": "Pool line for lined target",
+          "timestamp_source": "Market midweek line used as a proxy",
+          "cutoff_verified": false,
+          "notes": "Historical ACQL pool lines are not in the archive; lined target uses the market line as stand-in."
+        }
+      ]
+    },
+    "protocol": {
+      "version": "favourite-strength-1",
+      "code_version": "0302a4e + candidate acql/training/candidates/2026-10-31-calibration-favourite-strength/run.py",
+      "prediction_cutoff": "Archive midweek line (proxy for the Thursday deadline)",
+      "exact_deadline_data": false,
+      "scoring_rules_version": "Straight-up: favourite wins (ties dropped). Lined: favourite wins by >= ceil(|line|), per CALIBRATION_AUDIT section 1 step 5.",
+      "baselines": [
+        {
+          "name": "Market line, curve in use",
+          "version": "acql.analytics margin_distribution at 0302a4e"
+        },
+        {
+          "name": "Deadeye, as priced",
+          "version": "predictions.CONSENSUS_WEIGHT at 0302a4e via calibration.deadeye"
+        }
+      ],
+      "same_games": true,
+      "development_period": "2016-2023",
+      "validation_period": "2024-2026 (through the latest scored archive week); previously viewed by the 2026-10-18 calibration audit",
+      "uncertainty_method": "Week-clustered paired bootstrap 95% interval; Holm across 4 bins for subgroup claims",
+      "random_seed": 2026
+    },
+    "execution": {
+      "commands": [
+        "PYTHONPATH=<worktree> \"Code x/.venv/Scripts/python.exe\" acql/training/candidates/2026-10-31-calibration-favourite-strength/run.py \"C:/Users/sam52/OneDrive/Documents/Code x\"",
+        "python -m acql.training audit --no-books (evidence audit, before run)",
+        "python -m acql.training.agent_record validate <record> (before and after run)"
+      ],
+      "elapsed_seconds": 11.6,
+      "resource_use": "Single local CPU process, ~12 s wall; no network, no paid API; read-only reads of main checkout data; output only results.json in the worktree candidate folder.",
+      "failures": [
+        "Per-bin p_boot field in results.json is a crude bootstrap sign statistic and is internally inconsistent with the bin CIs; it was not used for any decision (no bin claim was eligible because the primary criterion failed)."
+      ],
+      "tool_usage": [
+        "One preregistered run; no reruns, no parameter changes after results.",
+        "Reused acql.training.calibration (curves_home, deadeye, logistic_fit, paired, block_draws) and features.prepare midweek setting."
+      ]
+    },
+    "results": {
+      "metrics": [
+        {
+          "name": "PRIMARY held-out SU gain, market+bin correction vs market curve",
+          "value": -0.00478,
+          "unit": "log-loss per game; positive favours candidate",
+          "ci_low": -0.00875,
+          "ci_high": -0.00062,
+          "games": 591,
+          "weeks": 39,
+          "seasons": [
+            2024,
+            2025,
+            2026
+          ],
+          "notes": "Criterion 1 failed: candidate worse, CI entirely below zero."
+        },
+        {
+          "name": "development SU gain, market+bin correction vs market curve",
+          "value": 0.0008,
+          "unit": "log-loss per game; positive favours candidate",
+          "ci_low": -0.00149,
+          "ci_high": 0.00296,
+          "games": 2084,
+          "weeks": 139,
+          "seasons": [
+            2016,
+            2017,
+            2018,
+            2019,
+            2020,
+            2021,
+            2022,
+            2023
+          ],
+          "notes": "Criterion 2 point >0 but CI includes zero."
+        },
+        {
+          "name": "held-out SU gain, Deadeye+bin correction vs Deadeye as priced",
+          "value": -0.00446,
+          "unit": "log-loss per game; positive favours candidate",
+          "ci_low": -0.00804,
+          "ci_high": -0.00066,
+          "games": 591,
+          "weeks": 39,
+          "seasons": [
+            2024,
+            2025,
+            2026
+          ],
+          "notes": "Criterion 3 failed."
+        },
+        {
+          "name": "held-out lined gain, market+bin correction vs market curve",
+          "value": -0.00159,
+          "unit": "log-loss per game; positive favours candidate",
+          "ci_low": -0.00547,
+          "ci_high": 0.00207,
+          "games": 592,
+          "weeks": 39,
+          "seasons": [
+            2024,
+            2025,
+            2026
+          ],
+          "notes": "Criterion 4 failed (below -0.001 point)."
+        },
+        {
+          "name": "held-out lined gain, Deadeye+bin correction vs Deadeye",
+          "value": -0.00152,
+          "unit": "log-loss per game; positive favours candidate",
+          "ci_low": -0.00493,
+          "ci_high": 0.00174,
+          "games": 592,
+          "weeks": 39,
+          "seasons": [
+            2024,
+            2025,
+            2026
+          ],
+          "notes": "Worse, CI includes zero."
+        },
+        {
+          "name": "development lined gain, market+bin correction vs market",
+          "value": -0.00029,
+          "unit": "log-loss per game; positive favours candidate",
+          "ci_low": -0.00234,
+          "ci_high": 0.00165,
+          "games": 2093,
+          "weeks": 139,
+          "seasons": [
+            2016,
+            2017,
+            2018,
+            2019,
+            2020,
+            2021,
+            2022,
+            2023
+          ],
+          "notes": "No gain in development either."
+        }
+      ],
+      "leakage_check": "passed",
+      "subgroups": [
+        "|line| 0-3: held-out SU 147 g, gain +0.00019 [-0.0125, +0.0131]; priced 57.1% vs won 55.1%",
+        "|line| 3-7: 299 g, gain -0.00633 [-0.0103, -0.0023]; priced 66.1% vs won 72.2% (favourites underrated in held-out, opposite of the fitted correction)",
+        "|line| 7-10: 94 g, gain -0.0035 [-0.0085, +0.0007]; priced 76.6% vs won 66.0%",
+        "|line| 10+: 51 g, gain -0.0123 [-0.0228, -0.0001]; priced 85.8% vs won 92.2%",
+        "All four bins reported; none favoured the candidate significantly; no Holm-eligible bin claim."
+      ],
+      "notes": [
+        "Leakage: scrambling the last held-out season results left its correction unchanged (correction uses prior seasons only).",
+        "Correction fitted for 2024 (SU market, log-odds per bin): -0.154, -0.089, +0.067, -0.189 - i.e. it shaded most favourites down, but held-out 3-7 and 10+ favourites won more than priced.",
+        "Midweek line is a proxy for the Thursday deadline; Deadeye inputs lack publication timestamps (non-point-in-time). Lined target uses the market line as a stand-in pool line.",
+        "Held-out seasons had prior exposure in the 2026-10-18 audit.",
+        "Screened, not run: H2 home-side intercept (overlaps H1), H3 global slope recalibration (exhausted family per 2026-10-18 audit)."
+      ]
+    },
+    "decision": "Not supported (preregistered criteria 1, 3, 4 fail). A walk-forward favourite-strength intercept correction makes held-out straight-up chances worse for both market and Deadeye and does not help lined chances. Bin-level miscalibration does not persist season to season; treat the narrow-favourite lead as noise for now. Recommend closing this family and no production change; submitted for independent validation."
+  }
+}

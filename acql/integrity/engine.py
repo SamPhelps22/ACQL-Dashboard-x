@@ -589,6 +589,9 @@ def check_cross_page(ctx: Context) -> tuple[list[Finding], int]:
     through = int(data.get("through_week") or 0)
     official = through and through == (s.current_week or through)
     diffs: dict[str, list] = {"wins": [], "place": [], "weekly": [], "net": []}
+    # The website shows shared places for ties (T-12th); compare against that,
+    # not the dashboard's row number.
+    shared = {p.display: 1 + sum(q.wins > p.wins for q in s.players.values()) for p in s.players.values()}
     for p in s.players.values():
         row = by_name.get(p.display)
         if row is None:
@@ -599,8 +602,8 @@ def check_cross_page(ctx: Context) -> tuple[list[Finding], int]:
         n += 1
         if official and int(row["wins"]) != int(p.wins):
             diffs["wins"].append((p.display, p.wins, row["wins"]))
-        if official and p.pos is not None and row.get("place") != p.pos:
-            diffs["place"].append((p.display, p.pos, row.get("place")))
+        if official and p.pos is not None and row.get("place") != shared[p.display]:
+            diffs["place"].append((p.display, shared[p.display], row.get("place")))
         for w, shown in (row.get("weekly") or {}).items():
             w = int(w)
             if w in p.official_weeks and int(shown) != int(p.weekly_wins.get(w, shown)):
@@ -623,11 +626,14 @@ def check_cross_page(ctx: Context) -> tuple[list[Finding], int]:
                                "Dashboard (official) → website: " + "; ".join(f"{a} {b}→{c}" for a, b, c in rows[:6]),
                                field=kind, items=tuple(rows), sources=(official_source(s), "website data (poolpage.snapshot)"),
                                affects=SHOWN[shown], action="Both should come from the same season; reload and re-run."))
+    # Coaches in the same tie may be listed in any order; only flag a real difference.
+    wins = {p.display: p.wins for p in s.players.values()}
     dash = [p.display for p in s.ordered_players()]
     site = [r["name"] for r in data.get("players", [])]
-    if official and dash != site:
+    if official and (set(dash) != set(site) or [wins.get(x) for x in dash] != [wins.get(x) for x in site]):
         n += 1
-        first = next((i for i, (a, b) in enumerate(zip(dash, site)) if a != b), min(len(dash), len(site)))
+        first = next((i for i, (a, b) in enumerate(zip(dash, site)) if wins.get(a) != wins.get(b)),
+                     min(len(dash), len(site)))
         out.append(Finding("cross_page", SUSPECTED, "low", "The standings order differs between dashboard and website",
                            f"First difference at row {first + 1}: dashboard {dash[first:first + 1]}, website {site[first:first + 1]}.",
                            field="order", sources=(official_source(s), "website data (poolpage.snapshot)"),
