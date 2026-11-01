@@ -582,6 +582,12 @@ class RedZoneWindow(QWidget):
         self.open_btn.setToolTip("Opens Spectrum's live TV in a bare Chrome window and fits it into the gap")
         self.open_btn.clicked.connect(self.open_spectrum)
         controls.addWidget(self.open_btn)
+        self.espn_btn = QPushButton("OPEN ESPN")
+        self.espn_btn.setObjectName("CinemaExit")
+        self.espn_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.espn_btn.setToolTip("Opens ESPN in a bare Chrome window and fits it into the next box")
+        self.espn_btn.clicked.connect(self.open_espn)
+        controls.addWidget(self.espn_btn)
         box.addWidget(self.controls)
         self.data_tag = QLabel("")
         self.data_tag.setObjectName("RedZoneData")
@@ -849,6 +855,14 @@ class RedZoneWindow(QWidget):
                           if missing == 1 else f"Opening {missing} Spectrum windows… pick a channel in each.")
         QTimer.singleShot(5000, self.fit_stream)
 
+    def open_espn(self) -> None:
+        from . import streamfit
+        if not streamfit.open_espn():
+            self.note.setText("Chrome was not found.")
+            return
+        self.note.setText("Opening ESPN… pick a game, then press FIT STREAM.")
+        QTimer.singleShot(5000, self.fit_stream)
+
     def _gap(self) -> tuple[int, int, int, int]:
         """The gap in physical pixels: left, top (with the trim tucked above), width, height."""
         screen = self.screen()
@@ -889,7 +903,7 @@ class RedZoneWindow(QWidget):
             if not placed:
                 self.note.setText("Windows would not move that window.")
             elif len(found) < count:
-                self.note.setText(f"Fitted {len(found)} of {count} boxes. OPEN SPECTRUM opens the rest.")
+                self.note.setText(f"Fitted {len(found)} of {count} boxes. OPEN SPECTRUM or OPEN ESPN opens the rest.")
             elif count == 1:
                 self.note.setText(f"Fitted: {found[0][1][:40]}. If the player goes full screen, leave it and press Fit again.")
             else:

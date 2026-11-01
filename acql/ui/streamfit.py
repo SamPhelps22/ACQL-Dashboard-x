@@ -14,7 +14,7 @@ from ctypes import wintypes
 
 #: Title words that mark a window playing the stream, most likely first.
 #: The streaming services come first: a tab merely named "RedZone" is not the stream.
-KEYWORDS = ("spectrum", "youtube tv", "nfl+", "nfl plus", "sunday ticket", "redzone", "red zone", "nfl")
+KEYWORDS = ("spectrum", "espn", "youtube tv", "nfl+", "nfl plus", "sunday ticket", "redzone", "red zone", "nfl")
 
 
 class _Rect(ctypes.Structure):
@@ -52,18 +52,30 @@ def chrome_path() -> str | None:
     return None
 
 
-def open_spectrum() -> bool:
-    """Spectrum in a bare Chrome window: no tabs, address bar or bookmarks."""
+#: Where ESPN's live streams open.
+ESPN_URL = "https://www.espn.com/watch/"
+
+
+def open_app(url: str) -> bool:
+    """A site in a bare Chrome window: no tabs, address bar or bookmarks."""
     import subprocess
     chrome = chrome_path()
     if chrome is None:
         return False
-    subprocess.Popen([chrome, f"--app={SPECTRUM_URL}"])
+    subprocess.Popen([chrome, f"--app={url}"])
     return True
 
 
+def open_spectrum() -> bool:
+    return open_app(SPECTRUM_URL)
+
+
+def open_espn() -> bool:
+    return open_app(ESPN_URL)
+
+
 #: Our own windows and the website's "open RedZone" helper tab - never the stream.
-SKIP = ("ACQL", "Operation Sunday", "Opening RedZone")
+SKIP = ("ACQL", "Operation Sunday", "Opening RedZone", "Google Search")
 
 
 def _helper_tab(title: str) -> bool:
