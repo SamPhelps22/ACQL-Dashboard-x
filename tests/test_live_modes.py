@@ -313,3 +313,12 @@ class TestScreens(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RedZoneBoxesTests(unittest.TestCase):
+    def test_tiles_cover_the_gap(self):
+        from acql.ui.streamfit import tiles
+        for n in (1, 2, 3, 4):
+            boxes = tiles(n, 10, 20, 1601, 901)
+            self.assertEqual(len(boxes), n)
+            self.assertEqual(sum(w * h for _, _, w, h in boxes), 1601 * 901)

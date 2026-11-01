@@ -51,6 +51,8 @@ TRIM_DEFAULT, TRIM_STEP = 170, 20
 MUTE_KEY = "redzone/mute"
 #: Cover the taskbar as well (the whole screen) rather than the work area.
 COVER_KEY = "redzone/cover"
+#: How many boxes the gap is split into: 1, 2 (dual), 3 (triple) or 4 (quad), one stream window each.
+BOXES_KEY = "redzone/boxes"
 #: The scoring banner over the bottom of the stream: how tall, how long it stays (ms).
 TAKEOVER_HEIGHT, TAKEOVER_MS = 64, 4500
 #: Every few seconds: the spotlight looked at again, the stream kept in the gap.
@@ -133,6 +135,8 @@ class RedZoneWindow(QWidget):
         # the stream window, once fitted: its handle and where it was put
         self._stream: int | None = None
         self._target: tuple[int, int, int, int] | None = None
+        # every fitted window with where it was put (more than one in the 2/3/4-box layouts)
+        self._streams: list[tuple[int, tuple[int, int, int, int] | None]] = []
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -644,6 +648,15 @@ class RedZoneWindow(QWidget):
         check("Spoiler-free (no scores, results or standings)", pref("spoilers"),
               lambda on: (set_pref("spoilers", on), self.refresh()))
         menu.addSeparator()
+        boxes = menu.addMenu("Boxes")
+        group_b = QActionGroup(boxes)
+        for n, words in ((1, "Single box"), (2, "Dual box"), (3, "Triple box"), (4, "Quad box")):
+            action = QAction(words, boxes)
+            action.setCheckable(True)
+            action.setChecked(self.boxes() == n)
+            action.triggered.connect(lambda _on, k=n: self.set_boxes(k))
+            group_b.addAction(action)
+            boxes.addAction(action)
         check("Keep the stream fitted in the gap", pref("keepfit"), lambda on: set_pref("keepfit", on))
         check("Hide controls until the mouse comes", pref("autohide"),
               lambda on: (set_pref("autohide", on), self._show_controls()))
@@ -810,16 +823,30 @@ class RedZoneWindow(QWidget):
         except (TypeError, ValueError):
             return TRIM_DEFAULT
 
+    def boxes(self) -> int:
+        try:
+            n = int(QSettings().value(BOXES_KEY, 1))
+        except (TypeError, ValueError):
+            return 1
+        return n if n in (1, 2, 3, 4) else 1
+
+    def set_boxes(self, n: int) -> None:
+        QSettings().setValue(BOXES_KEY, n)
+        self.fit_stream()
+
     def nudge(self, way: int) -> None:
         QSettings().setValue(TRIM_KEY, max(0, self.trim() + way * TRIM_STEP))
         self.fit_stream()
 
     def open_spectrum(self) -> None:
         from . import streamfit
-        if not streamfit.open_spectrum():
-            self.note.setText("Chrome was not found.")
-            return
-        self.note.setText("Opening Spectrum… it fits itself in a few seconds.")
+        missing = max(1, self.boxes() - len(streamfit.find_streams()))
+        for _ in range(missing):
+            if not streamfit.open_spectrum():
+                self.note.setText("Chrome was not found.")
+                return
+        self.note.setText("Opening Spectrum… it fits itself in a few seconds."
+                          if missing == 1 else f"Opening {missing} Spectrum windows… pick a channel in each.")
         QTimer.singleShot(5000, self.fit_stream)
 
     def _gap(self) -> tuple[int, int, int, int]:
@@ -835,40 +862,61 @@ class RedZoneWindow(QWidget):
         return x, y - trim, round(self.hole.width() * dpr), round(self.hole.height() * dpr) + trim
 
     def fit_stream(self, quiet: bool = False) -> None:
-        """Size the stream's window to the gap, its title bar under the scores bar."""
+        """Size the stream window(s) to the gap - one per box - title bars tucked above."""
         from . import streamfit
-        found = streamfit.find_stream()
-        if found is None:
-            self._stream = None
+        count = self.boxes()
+        found = streamfit.find_streams()[:count]
+        if not found:
+            self._stream, self._target, self._streams = None, None, []
             if not quiet:
                 self.note.setText("No Spectrum / RedZone window found. Open it (not full screen), then press Fit.")
             return
-        ok = streamfit.fit(found[0], *self._gap())
-        self._stream = found[0] if ok else None
-        self._target = streamfit.window_rect(found[0]) if ok else None
+        x, y, w, h = self._gap()
+        trim = h - round(self.hole.height() * self.screen().devicePixelRatio())
+        boxes = streamfit.tiles(count, x, y + trim, w, h - trim)
+        # bottom boxes first, so the top ones end up above the browser bars tucked under them
+        placed = []
+        for i in sorted(range(len(found)), key=lambda i: -boxes[i][1]):
+            bx, by, bw, bh = boxes[i]
+            hwnd = found[i][0]
+            if streamfit.fit(hwnd, bx, by - trim, bw, bh + trim):
+                placed.append((hwnd, streamfit.window_rect(hwnd)))
+        self._streams = placed
+        self._stream = placed[0][0] if placed else None
+        self._target = placed[0][1] if placed else None
         self.raise_()
         if not quiet:
-            self.note.setText(f"Fitted: {found[1][:40]}. If the player goes full screen, leave it and press Fit again."
-                              if ok else "Windows would not move that window.")
+            if not placed:
+                self.note.setText("Windows would not move that window.")
+            elif len(found) < count:
+                self.note.setText(f"Fitted {len(found)} of {count} boxes. OPEN SPECTRUM opens the rest.")
+            elif count == 1:
+                self.note.setText(f"Fitted: {found[0][1][:40]}. If the player goes full screen, leave it and press Fit again.")
+            else:
+                self.note.setText(f"Fitted {count} boxes. Pick a channel in each. Fit again if one goes in front.")
 
     def _keep_fitted(self) -> None:
-        """The stream window moved off the gap (not full screen, not closed): put it back."""
-        if not pref("keepfit") or self._stream is None or self._target is None:
+        """A stream window moved off its box (not full screen, not closed): put them back."""
+        if not pref("keepfit") or not self._streams:
             return
         from . import streamfit
-        now = streamfit.window_rect(self._stream)
-        if now is None:
-            self._stream = None
-            self.note.setText("The stream window closed. OPEN SPECTRUM or FIT STREAM to bring it back.")
-            return
         screen = self.screen()
         dpr = screen.devicePixelRatio()
-        full = (now[2] - now[0] >= round(screen.geometry().width() * dpr)
-                and now[3] - now[1] >= round(screen.geometry().height() * dpr))
-        if full:
-            self.note.setText("The player is full screen. Press Esc in the player to bring the frame back.")
-            return
-        if max(abs(a - b) for a, b in zip(now, self._target)) > DRIFT:
+        moved = False
+        for hwnd, target in self._streams:
+            now = streamfit.window_rect(hwnd)
+            if now is None:
+                self._streams = [s for s in self._streams if s[0] != hwnd]
+                self._stream = self._streams[0][0] if self._streams else None
+                self.note.setText("A stream window closed. OPEN SPECTRUM or FIT STREAM to bring it back.")
+                return
+            if (now[2] - now[0] >= round(screen.geometry().width() * dpr)
+                    and now[3] - now[1] >= round(screen.geometry().height() * dpr)):
+                self.note.setText("The player is full screen. Press Esc in the player to bring the frame back.")
+                return
+            if target is None or max(abs(a - b) for a, b in zip(now, target)) > DRIFT:
+                moved = True
+        if moved:
             self.fit_stream(quiet=True)
 
     def _on_tick(self) -> None:

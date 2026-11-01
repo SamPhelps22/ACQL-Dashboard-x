@@ -86,6 +86,37 @@ def find_stream(skip: tuple[str, ...] = SKIP) -> tuple[int, str] | None:
     return None
 
 
+def find_streams(skip: tuple[str, ...] = SKIP) -> list[tuple[int, str]]:
+    """Every window that looks like a stream, most likely first (for the 2/3/4-box layouts)."""
+    if sys.platform != "win32":
+        return []
+    windows = [(h, t) for h, t in _titles()
+               if not any(s.lower() in t.lower() for s in skip) and not _helper_tab(t)]
+    windows.sort(key=lambda w: w[1].endswith("Google Chrome"))
+    out: list[tuple[int, str]] = []
+    for word in KEYWORDS:
+        for hwnd, title in windows:
+            if word in title.lower() and all(hwnd != h for h, _ in out):
+                out.append((hwnd, title))
+    return out
+
+
+def tiles(count: int, left: int, top: int, width: int, height: int) -> list[tuple[int, int, int, int]]:
+    """The gap split into 1, 2, 3 or 4 boxes (left, top, width, height).
+    2 = side by side; 3 = one big box left, two stacked right; 4 = a 2x2 grid."""
+    hw, hh = width // 2, height // 2
+    if count == 2:
+        return [(left, top, hw, height), (left + hw, top, width - hw, height)]
+    if count == 3:
+        big = width * 2 // 3
+        return [(left, top, big, height), (left + big, top, width - big, hh),
+                (left + big, top + hh, width - big, height - hh)]
+    if count == 4:
+        return [(left, top, hw, hh), (left + hw, top, width - hw, hh),
+                (left, top + hh, hw, height - hh), (left + hw, top + hh, width - hw, height - hh)]
+    return [(left, top, width, height)]
+
+
 def fit(hwnd: int, left: int, top: int, width: int, height: int) -> bool:
     """Move `hwnd` so its inside covers the given screen rectangle (physical pixels)."""
     user = ctypes.windll.user32
