@@ -552,13 +552,97 @@ class MainWindow(QMainWindow):
     def site_published(self, url: str) -> None:
         if not self._closing:
             self.statusBar().showMessage(f"The pool website updated itself: {url}")
+            self._show_publish_state()
 
     def site_failed(self, why: str) -> None:
         if not self._closing:
             self.statusBar().showMessage(
                 f"The pool website didn't update by itself: {why} "
-                f"{places.RESULTS} › Pool page tries again."
+                f"The Publish button tries again."
             )
+
+    # ---- the sidebar's Publish button ----------------------------------------
+    def publish_now(self) -> None:
+        """Publish, by hand: the same as Ctrl+K > Publish the pool page."""
+        try:
+            self.export_pool_page()
+        finally:
+            self._show_publish_state()
+
+    @staticmethod
+    def _site_auto_on() -> bool:
+        try:
+            from ..site import siteextras
+            return bool(siteextras.Extras.load().auto_publish)
+        except Exception:  # noqa: BLE001 - shown as on, the default
+            return True
+
+    def set_site_auto(self, on: bool) -> None:
+        """The switch for the website publishing itself (also in Ctrl+K >
+        What the website says)."""
+        from ..site import siteextras
+        try:
+            extras = siteextras.Extras.load()
+            extras.auto_publish = bool(on)
+            extras.save()
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "Publish", f"Couldn't change the setting: {exc}")
+            return
+        self._show_publish_state()
+        if on:
+            self.statusBar().showMessage(
+                "The website publishes by itself again: after each load, overnight and during games.")
+            self.update_site()              # catch up now if anything changed while it was off
+        else:
+            self.statusBar().showMessage(
+                "The website won't publish by itself. Press Publish to update it.")
+
+    def _show_publish_state(self) -> None:
+        """The button's tooltip: when it last went up, and whether it goes up by itself."""
+        button = getattr(self, "publish_btn", None)
+        if button is None:
+            return
+        last = ""
+        try:
+            from ..site import siteextras
+            done = siteextras.last_published()
+            if done.get("at"):
+                stamp = datetime.strptime(done["at"], "%Y-%m-%d %H:%M")
+                last = f"Last published {stamp:%a %b %d, %I:%M %p}".replace(" 0", " ")
+                if done.get("week"):
+                    last += f" (week {done['week']})"
+                last += ".\n"
+        except Exception:  # noqa: BLE001 - the tooltip just leaves it out
+            last = ""
+        auto = ("Publishes by itself: on - after each load, overnight and during games."
+                if self._site_auto_on() else
+                "Publishes by itself: OFF - only when you press this.")
+        button.setToolTip(f"Put the latest on the pool website now.\n{last}{auto}\n"
+                          "Right-click to switch automatic publishing on or off.")
+
+    def _publish_menu(self, where) -> None:
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        menu.addAction("Publish now").triggered.connect(lambda _=False: self.publish_now())
+        auto = menu.addAction("Publish by itself")
+        auto.setCheckable(True)
+        auto.setChecked(self._site_auto_on())
+        auto.toggled.connect(lambda on: self.set_site_auto(on))
+        menu.addSeparator()
+        menu.addAction("Open the website").triggered.connect(lambda _=False: self._open_site())
+        menu.addAction("Website settings…").triggered.connect(lambda _=False: self.pool_page_settings())
+        menu.exec(self.publish_btn.mapToGlobal(where))
+
+    def _open_site(self) -> None:
+        try:
+            from ..site import webpublish
+            settings = webpublish.WebSettings.load()
+        except Exception:  # noqa: BLE001
+            settings = None
+        if settings is None or not settings.ready:
+            QMessageBox.information(self, "Publish", "The website isn't set up yet - press Publish to set it up.")
+            return
+        QDesktopServices.openUrl(QUrl(settings.url))
 
     def site_worker_finished(self) -> None:
         worker = getattr(self, "_site_worker", None)
@@ -660,6 +744,12 @@ class MainWindow(QMainWindow):
         footer.setContentsMargins(10, 8, 10, 12)
         footer.setSpacing(6)
 
+        # Publish: put the latest on the pool website now. Right-click for the
+        # switch that lets it publish by itself.
+        self.publish_btn = QPushButton("  Publish")
+        self.publish_btn.clicked.connect(self.publish_now)
+        self.publish_btn.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.publish_btn.customContextMenuRequested.connect(self._publish_menu)
         self.settings_btn = QPushButton("  Settings")
         self.settings_btn.setToolTip("Settings and commands (Ctrl+K)")
         self.settings_btn.clicked.connect(self.open_palette)
@@ -672,10 +762,12 @@ class MainWindow(QMainWindow):
         self.theme_btn = QPushButton("  Theme")
         self.theme_btn.setToolTip("Switch between light and dark (Ctrl+T)")
         self.theme_btn.clicked.connect(self.toggle_theme)
-        self._footer_icons = ((self.settings_btn, "sliders"),(self.refresh_btn, "refresh"), (self.theme_btn, "theme"))
+        self._footer_icons = ((self.publish_btn, "globe"), (self.settings_btn, "sliders"),
+                              (self.refresh_btn, "refresh"), (self.theme_btn, "theme"))
         for button, _name in self._footer_icons:
             button.setIconSize(QSize(FOOTER_ICON, FOOTER_ICON))
             footer.addWidget(button)
+        self._show_publish_state()
 
         try:
             from ..version import VERSION as shown_version
@@ -881,7 +973,10 @@ class MainWindow(QMainWindow):
             Command("Cinema mode (the week full screen)", "F11", self.toggle_cinema),
             Command("Lab (calibration, postmortems, markets, assistant)", "", self.open_lab),
             Command("RedZone mode (scores and standings round your stream)", "F10", self.toggle_redzone),
-            Command("Publish the pool page", "", self.export_pool_page),
+            Command("Publish the pool page", "", self.publish_now),
+            Command(("Stop the website publishing by itself" if self._site_auto_on() else
+                     "Let the website publish by itself"), "",
+                    lambda on=not self._site_auto_on(): self.set_site_auto(on)),
             Command("Pool page website settings\u2026", "", self.pool_page_settings),
             Command("What the website says (announcement, champions)\u2026", "", self.pool_page_extras),
             Command("Private page (your card on your phone, locked)\u2026", "", self.pool_page_private),
