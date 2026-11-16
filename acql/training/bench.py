@@ -23,10 +23,11 @@ look at results, and every test is a shadow: nothing here touches a pick.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 
-from . import prereg
+from . import history, prereg
 
 #: The groups a test may apply to. Each is a test on one of prereg.games' rows.
 APPLIES = {
@@ -85,21 +86,30 @@ def check(plan: object) -> list[str]:
     taken = {p["id"] for p in prereg.PLANS} | {p.get("id") for p in load()}
     if pid in taken:
         out.append(f"{pid} is already on the bench")
+    elif pid and history.known(pid):
+        out.append(f"{pid} is already in the experiment history - see EXPERIMENT_HISTORY.md")
     return out
+
+
+#: What the bench said before the experiment history could be read; still given if the file is missing.
+FINDINGS = [
+    "Deadeye is level with the betting line over 6,128 games; no challenger beat it.",
+    "Weather, injuries, travel, rest, surface and tracking stats added nothing over the line.",
+    "The curve may overrate favourites giving under 3 points by 2-3 points of win chance.",
+    "Home sides may be overrated by about 1 point.",
+]
 
 
 def _facts() -> dict:
     done = [{"id": p["id"], "rule": p["rule"]} for p in list(prereg.PLANS) + load()]
+    past = history.entries()
     return {
-        "already_tested_or_proposed": done,
+        "already_tested_or_proposed": done + [{"id": e.id, "rule": e.question, "status": e.section,
+                                               "outcome": e.outcome} for e in past],
+        "settled_do_not_raise_again": history.settled(),
         "allowed_groups": list(APPLIES),
         "most_shift_points": MOST_SHIFT,
-        "known_findings": [
-            "Deadeye is level with the betting line over 6,128 games; no challenger beat it.",
-            "Weather, injuries, travel, rest, surface and tracking stats added nothing over the line.",
-            "The curve may overrate favourites giving under 3 points by 2-3 points of win chance.",
-            "Home sides may be overrated by about 1 point.",
-        ],
+        "known_findings": FINDINGS,
     }
 
 
@@ -109,7 +119,8 @@ SYSTEM = ("You propose one new pre-registered test for an NFL prediction model's
           "rule (one plain sentence saying what changes), applies (one of the allowed groups), shift_favourite "
           "(points toward the favourite, negative toward the underdog), shift_home (points toward the home side, "
           "negative toward the road side), why (one sentence on why it might matter). Do not repeat anything "
-          "already tested or proposed. Prefer tests with a football reason over data-mined ones.")
+          "already tested or proposed, nor anything on the settled list. Prefer tests with a football reason "
+          "over data-mined ones.")
 
 
 def _client():
@@ -172,12 +183,36 @@ def _find(plans: list[dict], pid: str) -> dict:
     raise BenchError(f"No test called {pid} on the bench.")
 
 
-def approve(pid: str, first_week: int, season: int, *, now: float | None = None) -> dict:
-    """Register a proposal: dated, fingerprinted, judged from `first_week` on."""
+def pace(plan: dict, rows: list[dict]) -> int | None:
+    """Weeks a plan would need to reach its games, from how often its kind of
+    game has come up in `rows` (this season's frozen games). None when that
+    can't be told."""
+    weeks = len({r["week"] for r in rows})
+    kind = sum(1 for r in rows if APPLIES[plan["applies"]](r))
+    if not weeks or not kind:
+        return None
+    return math.ceil(prereg.GAMES_NEEDED * weeks / kind)
+
+
+def approve(pid: str, first_week: int, season: int, *, now: float | None = None,
+            rows: list[dict] | None = None, anyway: bool = False) -> dict:
+    """Register a proposal: dated, fingerprinted, judged from `first_week` on.
+
+    With `rows` (this season's frozen games) a test that could not reach its
+    games within a season is refused unless `anyway`: small-favourites-1 was
+    registered on 2026-10-20 and had 8 of its 150 games four weeks later.
+    """
     plans = load()
     plan = _find(plans, pid)
     if plan.get("status") != "proposed":
         raise BenchError(f"{pid} is {plan.get('status')}, not waiting for a yes.")
+    needs = pace(plan, rows) if rows else None
+    if needs is not None and needs > prereg.SEASON_WEEKS and not anyway:
+        raise BenchError(f"{pid} applies to {plan['applies']}, which come up too rarely: it would need about "
+                         f"{needs} weeks to reach {prereg.GAMES_NEEDED} games - longer than a season. "
+                         "Not registered (approve it with --anyway to register it all the same).")
+    if needs is not None:
+        plan["weeks_needed"] = needs
     plan.update(status="registered", first_week=int(first_week), season=int(season),
                 registered=time.strftime("%Y-%m-%d", time.localtime(time.time() if now is None else now)))
     frozen = {k: plan[k] for k in ("id", "rule", "applies", "shift_favourite", "shift_home",
@@ -202,7 +237,7 @@ def score_plan(plan: dict, rows: list[dict]) -> dict:
     test = APPLIES[plan["applies"]]
     picked = [r for r in rows if test(r)]
     as_every = dict(plan, applies="every game")      # prereg.score's own filter is then a no-op
-    found = prereg.score(as_every, picked)
+    found = prereg.score(as_every, picked, weeks=len({r["week"] for r in rows}))
     found["applies"] = plan["applies"]
     found["fingerprint"] = plan.get("fingerprint", found["fingerprint"])
     return found

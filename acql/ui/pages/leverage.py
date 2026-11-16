@@ -14,6 +14,8 @@ GAME_HEADERS = ["Game", f"{MODEL_NAME} takes", "Chance", "Pool on it", "Other si
                 "Leader", "Chase card"]
 (COL_GAME, COL_PICK, COL_CHANCE, COL_POOL, COL_TITLE, COL_TOP3, COL_LEADER, COL_CHASE) = range(8)
 RIVAL_HEADERS = ["Coach", "Wins", "Gap", "Title odds", "Games on the other side"]
+LINED_HEADERS = ["Game", "Pool line", "Market", "Gap", "Favourite credited", f"{MODEL_NAME} takes", "Chance",
+                 "Pool on the favourite"]
 #: A flip that moves the odds less than this (in points of 0..1) reads as "no difference".
 NOTICE = 0.0005
 
@@ -60,6 +62,13 @@ class LeveragePage(Page):
         self.rivals_card.add(self.rivals_note)
         self.layout_.addWidget(self.rivals_card)
 
+        self.lined_card = Card("Lined games - the favourite has to clear the pool's line")
+        self.lined_box = QVBoxLayout()
+        self.lined_card.body().addLayout(self.lined_box)
+        self.lined_note = self._note()
+        self.lined_card.add(self.lined_note)
+        self.layout_.addWidget(self.lined_card)
+
     @staticmethod
     def _note() -> QLabel:
         label = QLabel("")
@@ -73,6 +82,7 @@ class LeveragePage(Page):
     def refresh(self) -> None:
         season = self.season
         assert season is not None  # guaranteed by Page.refresh_now()
+        self._lined_for(season)
         found = leverage.report(season)
         self.clear_layout(self.games_box)
         self.clear_layout(self.rivals_box)
@@ -175,6 +185,62 @@ class LeveragePage(Page):
             f"seasons: this week from {MODEL_NAME}'s chances and {source}, the weeks after from each coach's own "
             f"scores (as Projections does). The chase card turns over whichever game helps most, one at a time, "
             f"until none does. It never changes your card.")
+
+    # ---- the lined games ---------------------------------------------------------------------
+    def _lined_for(self, season) -> None:
+        from ... import analytics
+        from ...pool import linedgames
+        self.clear_layout(self.lined_box)
+        week = analytics.upcoming_week(season)
+        try:
+            rows_ = linedgames.board(season, week)
+            count = linedgames.count(season)
+        except Exception as exc:  # noqa: BLE001 - the page without this card's table
+            self.lined_note.setText(f"The lined games couldn't be worked out ({type(exc).__name__}).")
+            return
+        self.lined_card.set_title(f"Lined games - the favourite has to clear the pool's line - week {week}")
+        expected = any(r.expected for r in rows_)
+        rows, tones, tips = [], {}, {}
+        for i, r in enumerate(rows_):
+            rows.append([
+                r.matchup, f"{r.favourite} by {r.line:g}" + (" (expected)" if r.expected else ""),
+                "" if r.market is None else f"by {r.market:g}" if r.market >= 0
+                else f"{r.underdog} by {-r.market:g}",
+                "" if r.gap is None else f"{r.gap:+.1f}",
+                "" if r.cover is None else f"{r.cover:.0%}",
+                r.pick + (" (played)" if r.played else ""), "" if r.chance is None else f"{r.chance:.0%}",
+                "" if r.crowd is None else f"{r.crowd:.0%}",
+            ])
+            if r.gap is not None:
+                tones[(i, 3)] = "bad" if r.gap <= -1 else "good" if r.gap >= 1 else "muted"
+            if r.pick and not r.on_favourite:
+                tones[(i, 5)] = "good" if (r.crowd or 0) >= 0.6 else ""
+            tips[(i, 1)] = (f"{r.favourite} must win by {r.need} or more; by {r.need - 1} or less and "
+                            f"{r.underdog} are credited."
+                            + (" The commissioner's line isn't in yet: this is the next whole number above "
+                               "the spread, as he usually posts." if r.expected else ""))
+            tips[(i, 3)] = "The market's margin less the pool's line: below zero, the pool asks for more than the market expects"
+            tips[(i, 4)] = "The chance the favourite wins by enough, from the market's number alone"
+            tips[(i, 7)] = ("Counted off this week's pick sheet" if r.crowd_known
+                            else "Expected, from how this pool usually splits on a lined game")
+        if rows:
+            model = TableModel(LINED_HEADERS, rows, palette=self.palette, numeric_columns={3, 4, 6, 7},
+                               sort_values={3: [r.gap if r.gap is not None else 0.0 for r in rows_],
+                                            4: [r.cover or 0.0 for r in rows_], 6: [r.chance or 0.0 for r in rows_],
+                                            7: [r.crowd or 0.0 for r in rows_]},
+                               tones=tones, tooltips=tips, bold_columns={5})
+            view, _ = make_table(model, stretch_column=0, row_height=28)
+            self.lined_box.addWidget(view)
+        lead = ("No game this week carries a pool line." if not rows else
+                "The commissioner's lines aren't in yet, so the ones shown are the lines he usually posts "
+                "(the next whole number above the spread). " if expected else "")
+        self.lined_note.setText(
+            lead + (" " if lead and not lead.endswith(" ") else "")
+            + "A lined favourite has to win by at least the line, and the line is set at or above the spread - "
+            "so over 2,000 past games the favourite was credited 47-48% of the time, while this pool puts about "
+            "70% of its picks on it. That makes a lined underdog a pick that is slightly better than even and "
+            f"against most of the field. {MODEL_NAME}'s side here is the one on its card; nothing on this page "
+            "changes it. " + count.sentence())
 
     # ---- the rivals --------------------------------------------------------------------------
     def _rivals_for(self, r: leverage.Report) -> None:

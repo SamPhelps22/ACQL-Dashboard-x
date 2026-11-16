@@ -114,6 +114,10 @@ rather than letting them silently vanish from the standings.
 
 `Ctrl+1`–`Ctrl+7` switch pages, `F5` refreshes, `Ctrl+T` toggles light/dark.
 
+These are the original seven. The app now has 27 pages (game day, the Deadeye
+pages, the Model Lab, Leverage, Readiness and more); the sidebar lists them
+all.
+
 ## Entering results (write-back)
 
 The **Data & Update** page writes back into `ACQL Dashboard.xlsx`. It covers
@@ -253,7 +257,11 @@ python -m acql.checks
 python -m acql.ui.app --smoke-test
 ```
 
-`run_tests.py` holds the bulk of the tests (over 200 at the last count), covering name matching, file identification, both parsers, the merge
+That is a sample. The full list, one step per file, is
+[.github/workflows/tests.yml](.github/workflows/tests.yml): 27 test files and
+843 tests on 2026-11-14, run on Windows and Linux on every push.
+
+`run_tests.py` holds the largest share of the tests (354), covering name matching, file identification, both parsers, the merge
 rules, the awards, and the write-back guards — including that a formula cell is
 refused, that a change set containing an unsafe edit is abandoned whole, that
 big-loser win markers survive editing a neighbouring slot, and that the

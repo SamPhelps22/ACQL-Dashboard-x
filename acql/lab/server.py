@@ -147,13 +147,21 @@ def handler_for(lab: Lab, port: int):
             return self._json(200, out)
 
         def do_POST(self):  # noqa: N802
+            # The body is read before any refusal is sent: a reply sent while the request
+            # is still unread makes Windows reset the connection, and the page then sees
+            # a network error instead of the reason (measured on the Integrity Center).
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(413, {"error": "Too long."}) if length > 0 else self._json(400, {"error": "Bad length."})
+            raw = self.rfile.read(length) if length else b""
             if not self._host_ok() or self.headers.get("X-Lab") != "1":
                 return self._json(403, {"error": "Refused."})
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY:
-                return self._json(413, {"error": "Too long."})
             try:
-                body = json.loads(self.rfile.read(length) or b"{}")
+                body = json.loads(raw or b"{}")
             except ValueError:
                 return self._json(400, {"error": "Not JSON."})
             path = urlparse(self.path).path

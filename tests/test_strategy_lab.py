@@ -207,6 +207,45 @@ class Locks(unittest.TestCase):
         (self.where / "2026-w10.json").write_text("{}")
         self.assertTrue(any("not in the chain" in f for f in lablocks.verify(self.where)))
 
+    def test_an_early_lock_counts_only_when_the_main_one_is_missing(self):
+        early = lablocks.lock(2026, 11, 2000.0, self.made, now=1000.0, root=self.where, early=True)
+        self.assertEqual(early.name, "2026-w11.early.json")
+        self.assertEqual(lablocks.week_files(self.where), [early])            # the midday lock was missed
+        with self.assertRaises(lablocks.LockRefused):                         # one early lock a week, never rewritten
+            lablocks.lock(2026, 11, 2000.0, self.made, now=1200.0, root=self.where, early=True)
+        main = lablocks.lock(2026, 11, 2000.0, self.made, now=1500.0, root=self.where)
+        self.assertEqual(lablocks.week_files(self.where), [main])             # the later lock before the deadline
+        self.assertEqual(lablocks.verify(self.where), [])
+        self.assertNotIn(b"kind", main.read_bytes())                          # a main lock is written as it always was
+        self.assertEqual(json.loads(early.read_bytes())["kind"], "early")
+
+    def test_no_early_lock_after_the_main_one_or_the_deadline(self):
+        lablocks.lock(2026, 12, 2000.0, self.made, now=1000.0, root=self.where)
+        with self.assertRaises(lablocks.LockRefused):
+            lablocks.lock(2026, 12, 2000.0, self.made, now=1500.0, root=self.where, early=True)
+        with self.assertRaises(lablocks.LockRefused):
+            lablocks.lock(2026, 13, 2000.0, self.made, now=2000.0, root=self.where, early=True)
+        self.assertEqual([p.name for p in self.where.glob("*.json")], ["2026-w12.json"])
+        self.assertEqual(lablocks.verify(self.where), [])
+
+    def test_an_early_lock_dated_after_the_main_one_is_caught(self):
+        lablocks.lock(2026, 11, 2000.0, self.made, now=1800.0, root=self.where, early=True)
+        lablocks.lock(2026, 11, 2000.0, self.made, now=1500.0, root=self.where)
+        self.assertTrue(any("after the week's main lock" in f for f in lablocks.verify(self.where)))
+
+    def test_the_scored_forecast_is_the_one_that_counts(self):
+        books = pd.DataFrame({"season": [2026], "week": [11], "home": ["gb"], "away": ["car"],
+                              "home_points": [24.0], "away_points": [21.0], "credited_home": [1.0]})
+
+        def said(p):
+            return [{"game": "2026-11-car@gb", "tracks": {"probability": {"m": p}, "acql": {"m": p}}}]
+        lablocks.lock(2026, 11, 2000.0, said(0.7), now=1000.0, root=self.where, early=True)
+        rows = lablocks.locked_rows(self.where, books)
+        self.assertEqual((rows["acql"]["m"].tolist(), rows["acql"]["week"].tolist()), ([0.7], ["2026-w11"]))
+        lablocks.lock(2026, 11, 2000.0, said(0.6), now=1500.0, root=self.where)
+        rows = lablocks.locked_rows(self.where, books)
+        self.assertEqual((rows["acql"]["m"].tolist(), rows["acql"]["week"].tolist()), ([0.6], ["2026-w11"]))
+
 
 def _results(sid: str, dev_edge: float = 0.01, leak: bool = True) -> dict:
     """The least of a two-track run's results that judging needs."""

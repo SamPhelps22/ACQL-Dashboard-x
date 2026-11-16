@@ -17,6 +17,12 @@
 #    ACQL Sunday brief   Sun at 9:00 AM: the week's top calls, line moves
 #                        since open and the odds budget, emailed to you -
 #                        from stored lines only, so it costs no requests.
+#    ACQL Overnight      Fri at 3:00 AM: the research ground's overnight run
+#                        (python -m acql.training overnight --email) - the
+#                        saved record, the pre-registered tests, the locks,
+#                        the weekly training run when due - and its one-page
+#                        summary emailed to the card's own address. Changes
+#                        no pick. Page: data\training\overnight\latest.md
 #
 #  Run it again after moving the folder. To take them all away:
 #      powershell -ExecutionPolicy Bypass -File schedule.ps1 -Remove
@@ -26,7 +32,7 @@ param([switch]$Remove)
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$names = "ACQL Daily", "ACQL Game-day poll", "ACQL Deadeye email", "ACQL Training", "ACQL Sunday brief"
+$names = "ACQL Daily", "ACQL Game-day poll", "ACQL Deadeye email", "ACQL Training", "ACQL Sunday brief", "ACQL Overnight"
 
 foreach ($name in $names) {
     Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
@@ -81,10 +87,20 @@ Register-ScheduledTask -TaskName "ACQL Sunday brief" -Action $brief -Settings $w
     -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 9:00AM) `
     -Description "ACQL Dashboard: Sunday's top calls, line moves and odds budget, emailed to you." | Out-Null
 
+# The research ground's overnight run: woken for, Friday at 3 am, so the summary is in the inbox by morning.
+$night = New-ScheduledTaskAction -Execute $python -Argument "-m acql.training overnight --email" -WorkingDirectory $root
+$long = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2) `
+    -MultipleInstances IgnoreNew -WakeToRun
+Register-ScheduledTask -TaskName "ACQL Overnight" -Action $night -Settings $long `
+    -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Friday -At 3:00AM) `
+    -Description "ACQL Dashboard: the research ground's overnight run and its summary, emailed to you." | Out-Null
+
 Write-Host "  Scheduled:"
 Write-Host "    ACQL Daily          every day at 3:00 AM"
 Write-Host "    ACQL Game-day poll  Thu/Sun/Mon, every 10 min, 9 AM - midnight"
 Write-Host "    ACQL Deadeye email  Tue/Wed/Thu at 12:00 noon"
 Write-Host "    ACQL Training       Tue/Wed/Thu at 12:30 PM"
 Write-Host "    ACQL Sunday brief   Sun at 9:00 AM"
+Write-Host "    ACQL Overnight      Fri at 3:00 AM"
 Write-Host "  Runs while you're signed in to Windows. Log: data\acql-log.txt"

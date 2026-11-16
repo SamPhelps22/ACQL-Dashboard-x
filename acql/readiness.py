@@ -43,6 +43,18 @@ TASKS = (("ACQL Daily", "the nightly run", 27 * 3600),
          ("ACQL Sunday brief", "the Sunday brief", 8 * 86400))
 #: Task Scheduler's "all is well" results: done, still running, not yet run.
 TASK_FINE = {0, 267009, 267011}
+#: When the two jobs that have to beat the pool's deadline are set to start
+#: (schedule.ps1; hour and minute on this computer's clock)...
+TASK_DUE = {"ACQL Deadeye email": (12, 0), "ACQL Training": (12, 30)}
+#: ...and how long after that a start counts as late: the computer was asleep or off.
+TASK_LATE_S = 2 * 3600
+#: The locked copy GitHub sends the emails from is uploaded by every automatic
+#: run; past this age it has stopped arriving.
+CLOUD_COPY_OLD_S = 30 * 3600
+#: The research ground's folder under data/, and how close to the deadline an
+#: unlocked week is worth a warning.
+RESEARCH_LAB = ("training", "lab")
+RESEARCH_LOCK_SOON_S = 3 * 3600
 #: A line may be this much older than the cadence it is fetched on before it is called stale.
 SLACK = 1.5
 DAY = 86400.0
@@ -720,6 +732,86 @@ def task_states() -> dict[str, dict] | None:
     return out
 
 
+def ran_late(name: str, last: float | None) -> float | None:
+    """How many seconds after its set time a deadline job last started, when
+    that is more than TASK_LATE_S (the same day; a start after midnight isn't told)."""
+    due = TASK_DUE.get(name)
+    if due is None or not last:
+        return None
+    at = time.localtime(last)
+    late = (at.tm_hour - due[0]) * 3600 + (at.tm_min - due[1]) * 60
+    return float(late) if late > TASK_LATE_S else None
+
+
+def _cloud_copy(now: float) -> Check | None:
+    """The locked copy GitHub sends the emails from (site/snapshot.py): is it
+    still arriving? From 2026-10-24 every upload was refused for three weeks
+    while GitHub was the one sending, and no page said so."""
+    from . import store
+    kept = store.get("settings", "cloud", None)
+    if not isinstance(kept, dict) or not kept.get("sealed_key"):
+        return None                                         # never set up: nothing to say
+    sending = bool(kept.get("sending"))
+    at = float(kept.get("last_upload") or 0) or None
+    age = None if at is None else now - at
+    size = int(kept.get("size") or 0)
+    if age is None or age > CLOUD_COPY_OLD_S:
+        made = "has never been uploaded" if age is None else f"was last uploaded {ago(age)}"
+        if sending:
+            return Check(AUTOMATION, "Copy for GitHub", BAD, f"GitHub sends the emails, and its copy {made}",
+                         "Every automatic run uploads a fresh copy; the log on Data & Update says why it didn't "
+                         "(lines with \"snapshot not uploaded\"). Until it does, the card email and the Sunday "
+                         "brief are made from old numbers. To have this computer send them instead: "
+                         "python -m acql.site.snapshot --cloud-off", at)
+        return Check(AUTOMATION, "Copy for GitHub", NOTE, f"The copy {made}",
+                     "Cloud sending is off - this computer sends the emails - so nothing depends on it.", at)
+    return Check(AUTOMATION, "Copy for GitHub", OK,
+                 f"Uploaded {ago(age)}" + (f" ({size / 1048576:.0f} MB)" if size else ""),
+                 "GitHub sends the card email, the Sunday brief and the deadline texts from it."
+                 if sending else "Cloud sending is off: this computer sends the emails.", at)
+
+
+def _research_lock(year: int, ahead: int, to_lock: float, played: int | None,
+                   folder=None) -> list[Check] | None:
+    """The research ground's weekly forecasts: written before the pool's
+    deadline, or the week can never be judged. Reads file names only."""
+    from pathlib import Path
+    from .store import data_dir
+    lab = Path(folder) if folder is not None else data_dir().joinpath(*RESEARCH_LAB)
+    if not (lab / "latest" / "results.json").exists():
+        return None                                         # no research run: nothing is locked
+
+    def kept(week: int) -> str:
+        stem = f"{int(year)}-w{int(week):02d}"
+        if (lab / "locked" / f"{stem}.json").exists():
+            return "main"
+        return "early" if (lab / "locked" / f"{stem}.early.json").exists() else ""
+
+    out = []
+    missed = [w for w in (played, ahead if to_lock <= 0 else None) if w is not None and not kept(w)]
+    for week in dict.fromkeys(missed):
+        out.append(Check(AUTOMATION, "Research lock", NOTE, f"Week {week}'s research forecasts were never locked",
+                         "They are only written before the deadline, so this week's games can't count toward "
+                         "the research test. The computer was asleep or off when the job was due."))
+    have = kept(ahead)
+    if have == "main":
+        out.append(Check(AUTOMATION, "Research lock", OK, f"Week {ahead}'s research forecasts are locked"))
+    elif have == "early":
+        out.append(Check(AUTOMATION, "Research lock", OK, f"Week {ahead}: the early lock is written",
+                         "The midday job on deadline day writes a later one if the computer is awake; "
+                         "otherwise this one counts."))
+    elif to_lock > 0:
+        soon = to_lock <= RESEARCH_LOCK_SOON_S
+        out.append(Check(AUTOMATION, "Research lock", WARN if soon else NOTE,
+                         f"Week {ahead}'s research forecasts aren't locked yet - cards are due {until(to_lock)}",
+                         "The night run on deadline day writes an early lock and the 12:30 job the main one. "
+                         # the command is put together so this file never names the training package
+                         # as an import would (the dashboard must not import it; a test reads for that)
+                         + ("If neither has run, lock it now: python -m " + ".".join(("acql", "training"))
+                            + " lab lock --now" if soon else "Nothing to do yet.")))
+    return out or None
+
+
 def _tasks(states: dict[str, dict] | None, now: float) -> list[Check]:
     if states is None:
         return [Check(AUTOMATION, "Scheduled jobs", NOTE, "Couldn't ask Windows about the scheduled jobs",
@@ -741,6 +833,13 @@ def _tasks(states: dict[str, dict] | None, now: float) -> list[Check]:
         elif last is not None and now - last > limit:
             out.append(Check(AUTOMATION, title, WARN, f"Overdue - {when}{after}",
                              "The computer may have been off, or the job switched off.", last))
+        elif ran_late(name, last):
+            due = TASK_DUE[name]
+            clock = f"{(due[0] - 1) % 12 + 1}:{due[1]:02d} {'pm' if due[0] >= 12 else 'am'}"
+            out.append(Check(AUTOMATION, title, NOTE,
+                             f"Ran {ran_late(name, last) / 3600:.0f} h late - {when}{after}",
+                             f"It is set for {clock}; the computer was asleep or off then, and it ran on waking. "
+                             "On deadline day that can be after the cards are due.", last))
         else:
             # set up but never yet run is worth knowing, not a pass
             out.append(Check(AUTOMATION, title, OK if last else NOTE, (when[0].upper() + when[1:]) + after, "", last))
@@ -840,6 +939,8 @@ def build(season: Season, now: float | None = None, tasks: dict[str, dict] | Non
     add(_source_history, now)
     add(_skipped, now)
     add(_training, now)
+    add(_research_lock, year, ahead, to_lock, playing if playing != ahead else None)
+    add(_cloud_copy, now)
     add(_backups, now)
     add(_updates)
     add(_website, now)

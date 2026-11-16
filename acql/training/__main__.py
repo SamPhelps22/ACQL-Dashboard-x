@@ -20,9 +20,14 @@
                                        (probability) and was it credited (ACQL) - finalists frozen per
                                        track; judged only on locked weeks (--protocol 1: the old single
                                        question with its own test seasons)
-                                       (lab lock | verify | score: the weekly locked forecasts, judged)
+                                       (lab lock | verify | score: the weekly locked forecasts, judged;
+                                       lab lock --early: the early lock the night run writes on deadline
+                                       day, which counts only when the midday lock was missed)
     python -m acql.training record    Deadeye's saved deadline cards, scored on both lab questions -
                                        the record kept apart from cards rebuilt or saved late
+    python -m acql.training history   every experiment so far (EXPERIMENT_HISTORY.md), as the bench reads it
+    python -m acql.training overnight  every score the research keeps, in one pass, and a page to read
+                                       (data/training/overnight/latest.md; --email sends it to you)
     python -m acql.training pfm       Pro Football Mania's ratings: pull a snapshot (goes online,
                                        36 pages two seconds apart), then measure them against Deadeye
                                        (--no-pull measures only; shadow only, never a pick)
@@ -157,6 +162,24 @@ def snapshot(args) -> int:
 
 #: A run is this old before the weekly job makes another.
 RUN_EVERY_S = 6 * 86400
+#: Held (an OS lock, data/training) while the weekly job's full run is going.
+RUN_LOCK = "weekly-run.lock"
+
+
+def run_once(args, go=None) -> int | None:
+    """The full run, unless one is already going - then None, and nothing is run.
+
+    The run takes over twenty minutes and can be started three ways (the
+    ACQL Training task, the daily job's catch-up, by hand). On 2026-11-12 a
+    catch-up run slept with the PC all day, and at midnight the task and a
+    second catch-up each started another beside it: three whole runs at once,
+    for one answer.
+    """
+    from ..runlock import RunLock
+    with RunLock(data.folder() / RUN_LOCK) as mine:
+        if not mine:
+            return None
+        return (go or run)(args)
 
 
 def weekly(args) -> int:
@@ -185,7 +208,11 @@ def weekly(args) -> int:
         args.refresh = True
         fetch(args)
     args.quiet = True
-    return run(args)
+    code = run_once(args)
+    if code is None:
+        print("Another training run is still going - not started again.")
+        return done
+    return code
 
 
 def check(args) -> int:
@@ -305,7 +332,7 @@ def bench(args) -> int:
             from ..feeds import results
             year = results.season_year()
             first = args.week or _next_week(year)
-            plan = b.approve(args.id, first, year)
+            plan = b.approve(args.id, first, year, rows=_frozen_rows(year), anyway=args.anyway)
             print(f"Registered {plan['id']} [{plan['fingerprint']}] from week {plan['first_week']}.")
         elif args.action == "reject":
             b.reject(args.id)
@@ -322,6 +349,16 @@ def bench(args) -> int:
         print(exc)
         return 1
     return 0
+
+
+def _frozen_rows(year: int) -> list[dict] | None:
+    """This season's frozen, finished games (for the bench's pace check); None if they can't be read."""
+    try:
+        from . import prereg as plans, study
+        with study.books():
+            return plans.games(year, 1)
+    except Exception:  # noqa: BLE001 - the pace check is skipped, the approval goes on
+        return None
 
 
 def _next_week(year: int) -> int:
@@ -399,7 +436,10 @@ def lab(args) -> int:
         if season is None:
             print("No week ahead on the books to lock.")
             return 1
-        print(lablocks.lock_week(season, week, window=None if args.now else lablocks.LOCK_WINDOW_S))
+        window = None if args.now else (lablocks.EARLY_WINDOW_S if args.early else lablocks.LOCK_WINDOW_S)
+        said = lablocks.lock_week(season, week, window=window, early=args.early)
+        logging.getLogger("acql.training").info("lab lock%s: %s", " (early)" if args.early else "", said)
+        print(said)
         return 0
     print("Strategy lab - reads the archives and a copy of nothing else; changes no pick.", flush=True)
     go = strategylab.run2 if args.protocol == "2" else strategylab.run
@@ -473,6 +513,31 @@ def fetch(args) -> int:
     return 0
 
 
+def show_history(args) -> int:
+    """The experiment history (EXPERIMENT_HISTORY.md), read back as the bench reads it."""
+    from . import history
+    print(history.show())
+    return 0
+
+
+def overnight(args) -> int:
+    """The overnight run (overnight.py): what is due, recorded stage by stage, and the morning summary."""
+    from . import overnight as night
+    status = night.run(again=args.again)
+    if status.get("refused"):
+        print(status["refused"])
+        return 1
+    text = (data.folder() / "overnight" / "latest.md").read_text(encoding="utf-8")
+    print(text)
+    if args.email:
+        try:
+            print("Emailed to " + ", ".join(night.email(text)))
+        except Exception as exc:  # noqa: BLE001 - the summary is on disk either way
+            print(f"Not emailed: {exc}")
+    failed = [n for n, s in status.get("stages", {}).items() if not s.get("ok")]
+    return 2 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m acql.training", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -505,6 +570,8 @@ def main(argv: list[str] | None = None) -> int:
     bn.add_argument("action", nargs="?", choices=("list", "propose", "approve", "reject", "score"), default="list")
     bn.add_argument("id", nargs="?", default="")
     bn.add_argument("--week", type=int, default=0, help="approve: the first week it is judged on")
+    bn.add_argument("--anyway", action="store_true",
+                    help="approve: register it even though it can't reach its games within a season")
     rc = commands.add_parser("record", help="Deadeye's saved deadline cards, scored on both lab questions (reads only)")
     rc.add_argument("--year", type=int, default=2026)
     lb = commands.add_parser("lab", help="the strategy lab (shadow only), or its locked weekly forecasts")
@@ -513,9 +580,16 @@ def main(argv: list[str] | None = None) -> int:
     lb.add_argument("--no-auto", action="store_true", help="first-round candidates only, no proposals")
     lb.add_argument("--no-check", action="store_true", help="skip the leak check")
     lb.add_argument("--now", action="store_true", help="lock: lock now, however long before the deadline")
+    lb.add_argument("--early", action="store_true",
+                    help="lock: write the week's early lock (the night run on deadline day does this; "
+                         "it counts only if the week gets no main lock)")
     lb.add_argument("--protocol", choices=("1", "2"), default="2",
                     help="run: strategy-lab-2 (two tracks, the default) or strategy-lab-1 "
                          "(one question; each run opens its test seasons again)")
+    commands.add_parser("history", help="every experiment so far, as the bench reads it")
+    ov = commands.add_parser("overnight", help="every score the research keeps, in one pass, and a page to read")
+    ov.add_argument("--email", action="store_true", help="email the summary to the card's own address")
+    ov.add_argument("--again", action="store_true", help="run every stage again, even ones done today")
     f = commands.add_parser("fetch", help="the season archives from The Prediction Tracker (goes online)")
     f.add_argument("--refresh", action="store_true", help="fetch this season's file again")
     args = parser.parse_args(argv)
@@ -523,7 +597,7 @@ def main(argv: list[str] | None = None) -> int:
     todo = {"run": run, "report": again, "audit": audit, "snapshot": snapshot, "check": check, "weekly": weekly,
             "fetch": fetch, "patterns": patterns, "margin": margin, "decay": decay,
             "features": featurevalue, "calibration": calibration, "pfm": pfm,
-            "prereg": prereg, "bench": bench, "lab": lab, "record": record}.get(args.command)
+            "prereg": prereg, "bench": bench, "lab": lab, "record": record, "overnight": overnight, "history": show_history}.get(args.command)
     if todo is None:
         parser.print_help()
         return 0

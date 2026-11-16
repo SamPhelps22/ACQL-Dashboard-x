@@ -44,9 +44,30 @@ PLANS = (
     {"id": "home-lean-1", "registered": "2026-10-20", "first_week": 7, "season": 2026,
      "rule": "In every game, move Deadeye's expected margin 1 point toward the road side.",
      "applies": "every game", "shift_favourite": 0.0, "shift_home": -1.0},
+    # Registered on Sam's yes, 2026-11-15, before any week-11 game was played. The saved
+    # record of weeks 5-10 (72 games, the line ahead by 0.0099) is what raised it, so
+    # those weeks are not part of its test: it is judged only from week 11 on.
+    {"id": "market-only-1", "registered": "2026-11-15", "first_week": 11, "season": 2026,
+     "rule": "In every game, use the betting line's own margin instead of Deadeye's: none of the "
+             "computer models' share.",
+     "applies": "every game", "shift_favourite": 0.0, "shift_home": 0.0, "use_market": True},
 )
 GAMES_NEEDED = 150
 BETTER_BY = 0.010
+#: Weeks in a regular season: a test that needs more than this to reach its
+#: games will not be settled within a season of being written.
+SEASON_WEEKS = 18
+
+
+def weeks_to_go(games: int, weeks: int, needed: int = GAMES_NEEDED) -> int | None:
+    """Weeks still needed to reach `needed` games at the pace so far: `games`
+    of the plan's kind over `weeks` frozen weeks. None before there is a pace
+    to go by; 0 once the games are in."""
+    if games >= needed:
+        return 0
+    if games <= 0 or weeks <= 0:
+        return None
+    return math.ceil((needed - games) * weeks / games)
 
 
 def fingerprint(plan: dict) -> str:
@@ -116,14 +137,21 @@ def _logloss(p: float, hit: bool) -> float:
     return -math.log(p if hit else 1 - p)
 
 
-def score(plan: dict, rows: list[dict]) -> dict:
+def score(plan: dict, rows: list[dict], weeks: int | None = None) -> dict:
+    """`weeks` is how many frozen weeks `rows` were drawn from, when they have
+    already been cut down to the plan's games (the bench does that)."""
     from .. import analytics
+    seen = len({r["week"] for r in rows}) if weeks is None else int(weeks)
     used, diffs = [], []
     for row in rows:
         if plan["applies"] == "small favourites" and not (row["market"] is not None and row["market"] < 3):
             continue
         sd = _sd_for(row["margin"], row["need"], row["p_fav"])
         shift = plan["shift_favourite"] + (plan["shift_home"] if row["favourite_home"] else -plan["shift_home"])
+        if plan.get("use_market"):
+            if row["market"] is None:
+                continue                    # no line written down: nothing to price the plan from
+            shift = row["market"] - row["margin"]     # the line's margin for the favourite, at the same width
         p_plan = analytics.cover_chance(row["margin"] + shift, row["need"], sd)
         base, mine = _logloss(row["p_fav"], row["credited"]), _logloss(p_plan, row["credited"])
         used.append(row)
@@ -132,8 +160,13 @@ def score(plan: dict, rows: list[dict]) -> dict:
     mean = sum(diffs) / n if n else 0.0
     sd = (sum((d - mean) ** 2 for d in diffs) / (n - 1)) ** 0.5 if n > 1 else 0.0
     half = 1.96 * sd / n ** 0.5 if n > 1 else None
+    left = weeks_to_go(n, seen)
     if n < GAMES_NEEDED:
         call = f"running: {n} of {GAMES_NEEDED} games"
+        if left is not None:
+            # said plainly: a test of a rare kind of game can be registered and never finish
+            call += (f" - about {left} more weeks at this pace"
+                     + (", longer than a season" if left > SEASON_WEEKS else ""))
     elif mean >= BETTER_BY and half is not None and mean - half > 0:
         call = "better than Deadeye by the Model Lab's rule - a case to put to Sam"
     else:
@@ -142,7 +175,7 @@ def score(plan: dict, rows: list[dict]) -> dict:
             "rule": plan["rule"], "games": n, "edge": round(mean, 5),
             "low": None if half is None else round(mean - half, 5),
             "high": None if half is None else round(mean + half, 5), "call": call,
-            "weeks": sorted({r["week"] for r in used})}
+            "weeks": sorted({r["week"] for r in used}), "weeks_to_go": left}
 
 
 def run(write: bool = True) -> list[dict]:

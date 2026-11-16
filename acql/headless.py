@@ -30,7 +30,6 @@ even when nobody opens the dashboard that week.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import time
 import traceback
@@ -42,6 +41,8 @@ from .model import predictions
 from .config import DATA_DIR, Settings
 from .names import AliasTable
 from .repository import load_season
+# an OS lock on a file, let go by Windows even if the run is killed (shared with the training ground)
+from .runlock import RunLock as _RunLock
 from .version import MODEL_NAME
 
 #: Held while a run is going, so a poll can't start on top of the 3am run.
@@ -81,33 +82,6 @@ def _log(text: str) -> None:
     from .ui.pages.base import write_log
     write_log(f"headless: {text}")
     print(text, flush=True)
-
-
-class _RunLock:
-    """An OS lock on a file: released by Windows even if the run is killed."""
-
-    def __init__(self, path: Path) -> None:
-        self.path, self.handle = path, None
-
-    def __enter__(self) -> bool:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.handle = open(self.path, "a+")
-        try:
-            if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(self.handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            self.handle.close()
-            self.handle = None
-            return False
-        return True
-
-    def __exit__(self, *_exc) -> None:
-        if self.handle is not None:
-            self.handle.close()
 
 
 def _poll_due() -> bool:
@@ -574,6 +548,10 @@ def run(*, force: bool, dry_run: bool = False) -> int:
     _watch(season, dry_run=dry_run)
     _record_live(season)
     _heal_training(dry_run=dry_run)
+    try:
+        _early_research_lock(dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001 - research only: never the cause of a failed run
+        _log(f"early research lock: {exc!r}")
     _computers()
     if _timelines(season):
         season = load_season(settings, AliasTable.load(), online=False)
@@ -804,6 +782,65 @@ def _heal_training(*, dry_run: bool = False, now: float | None = None, start=Non
         return False
     age = "none on disk" if answer is None else f"{(now - answer.made) / 86400:.0f} days old"
     _log(f"training answer overdue ({age}) - weekly training started in the background")
+    return True
+
+
+#: The research ground's early lock of the week ahead is started once the cards are
+#: due within this long - the 3 am run on deadline day is the one meant.
+EARLY_LOCK_WINDOW = 20 * 3600
+#: One that was started is not started again for this long.
+EARLY_LOCK_RETRY = 2 * 3600
+
+
+def _early_research_lock(*, dry_run: bool = False, now: float | None = None, start=None,
+                         folder: Path | None = None) -> bool:
+    """Start the training package's early lock of the week ahead, as its own process.
+
+    The research forecasts for a week only count if they are written before the
+    pool's deadline, and the job that writes them runs at 12:30 on deadline day -
+    when this computer is usually asleep (weeks 8 and 10 of 2026 were never
+    locked). The night run is awake, so it starts an early lock: kept beside the
+    midday one, and scored only when the midday one was missed. Nothing here
+    imports the training package (the dashboard must not). True when one was started."""
+    import subprocess
+    from . import store
+    now = time.time() if now is None else now
+    lab = Path(folder) if folder is not None else Path(DATA_DIR) / "training" / "lab"
+    if dry_run or not (lab / "latest" / "results.json").exists():
+        return False                                    # no research run to lock forecasts from
+    year = results.season_year()
+    week = _week_ahead(year, now)
+    if week is None:
+        return False
+    left = oddslock.lock_time(year, week) - now
+    if not 0 < left <= EARLY_LOCK_WINDOW:
+        return False
+    stem = f"{int(year)}-w{int(week):02d}"
+    if (lab / "locked" / f"{stem}.json").exists() or (lab / "locked" / f"{stem}.early.json").exists():
+        return False
+    key = f"early_lock:{stem}"
+    try:
+        tried = float(store.get("headless", key, 0) or 0)
+    except Exception:  # noqa: BLE001
+        tried = 0.0
+    if now - tried < EARLY_LOCK_RETRY:
+        return False
+    try:
+        store.put("headless", key, now)
+    except Exception:  # noqa: BLE001
+        pass
+    args = [sys.executable, "-m", ".".join(("acql", "training")), "lab", "lock", "--early"]
+    try:
+        if start is not None:
+            start(args)
+        else:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+            subprocess.Popen(args, cwd=str(Path(__file__).resolve().parent.parent), creationflags=flags,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as exc:
+        _log(f"early research lock not started: {exc}")
+        return False
+    _log(f"week {week}: early research lock started in the background ({left / 3600:.0f} h before the deadline)")
     return True
 
 

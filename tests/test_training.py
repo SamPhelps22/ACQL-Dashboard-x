@@ -790,12 +790,217 @@ class PreRegisteredTests(unittest.TestCase):
         lean = prereg.score(prereg.PLANS[1], rows)
         self.assertEqual(lean["games"], 6)
 
+    def test_market_only_prices_from_the_line_and_waits_for_unseen_weeks(self):
+        from acql.training import prereg
+        plan = next(p for p in prereg.PLANS if p["id"] == "market-only-1")
+        self.assertEqual((plan["first_week"], plan["registered"]), (11, "2026-11-15"))
+        rows = [{"week": 11, "matchup": "g", "favourite_home": True, "market": 6.5, "margin": 8.0, "need": 1,
+                 "p_fav": analytics.cover_chance(8.0, 1), "credited": False},
+                {"week": 11, "matchup": "h", "favourite_home": False, "market": None, "margin": 3.0, "need": 1,
+                 "p_fav": analytics.cover_chance(3.0, 1), "credited": True}]
+        found = prereg.score(plan, rows)
+        self.assertEqual(found["games"], 1)                       # a game with no line written down is left out
+        self.assertGreater(found["edge"], 0)                      # the line was less sure of a favourite that lost
+        others = [prereg.fingerprint(p) for p in prereg.PLANS[:2]]
+        self.assertEqual(others, ["e4a056b5abf6", "2ea6b2d32bf1"])  # the earlier plans are as they were written
+
+    def test_a_test_that_cannot_finish_says_so(self):
+        from acql.training import prereg
+        self.assertEqual(prereg.weeks_to_go(8, 4), 71)                # small-favourites-1 on 2026-11-13
+        self.assertEqual(prereg.weeks_to_go(44, 4), 10)               # home-lean-1 the same day
+        self.assertEqual(prereg.weeks_to_go(150, 11), 0)
+        self.assertIsNone(prereg.weeks_to_go(0, 3))
+        rows = [{"week": 7 + i // 14, "matchup": f"g{i}", "favourite_home": True, "market": 1.0 if i % 14 < 2 else 6.5,
+                 "margin": 3.0, "need": 1, "p_fav": analytics.cover_chance(3.0, 1), "credited": i % 2 == 0}
+                for i in range(56)]                                   # four weeks, two small favourites in each
+        small = prereg.score(prereg.PLANS[0], rows)
+        self.assertEqual((small["games"], small["weeks_to_go"]), (8, 71))
+        self.assertTrue(small["call"].startswith("running: 8 of 150 games"))
+        self.assertIn("longer than a season", small["call"])
+        lean = prereg.score(prereg.PLANS[1], rows)
+        self.assertEqual((lean["games"], lean["weeks_to_go"]), (56, 7))
+        self.assertNotIn("longer than a season", lean["call"])
+
+    def test_the_bench_refuses_a_test_that_cannot_reach_its_games(self):
+        from acql.training import bench
+        rows = [{"week": 7 + i // 14, "market": 1.0 if i % 14 < 2 else 6.5, "favourite_home": True} for i in range(56)]
+        with tempfile.TemporaryDirectory() as scratch:
+            real_folder = data.folder
+            data.folder = lambda: Path(scratch)
+            try:
+                def proposed(pid, applies):
+                    return {"id": pid, "rule": "r", "applies": applies, "shift_favourite": -1.0, "shift_home": 0.0,
+                            "why": "", "status": "proposed"}
+                bench.save([proposed("rare-1", "small favourites"), proposed("rare-2", "small favourites"),
+                            proposed("common-1", "every game")])
+                with self.assertRaises(bench.BenchError) as refused:
+                    bench.approve("rare-1", 12, 2026, rows=rows)
+                self.assertIn("75 weeks", str(refused.exception))                     # 150 games at two a week
+                self.assertEqual(bench._find(bench.load(), "rare-1")["status"], "proposed")
+                self.assertEqual(bench.approve("rare-1", 12, 2026, rows=rows, anyway=True)["weeks_needed"], 75)
+                self.assertEqual(bench.approve("common-1", 12, 2026, rows=rows)["weeks_needed"], 11)
+                self.assertEqual(bench.approve("rare-2", 12, 2026)["status"], "registered")   # no games to go by: as before
+            finally:
+                data.folder = real_folder
+
     def test_deadeyes_recorded_chance_is_reproduced(self):
         from acql.training import prereg
         for margin, need in ((2.5, 1), (6.0, 7), (-1.0, 1)):
             for chance in (analytics.cover_chance(margin, need, 8.7), analytics.cover_chance(margin, need, 12.0)):
                 sd = prereg._sd_for(margin, need, chance)
                 self.assertAlmostEqual(analytics.cover_chance(margin, need, sd), chance, places=3)
+
+
+class ExperimentHistory(unittest.TestCase):
+    """The history file read back, and the bench checked against it."""
+
+    TEXT = """# history
+
+## Closed: do not rerun without a new mechanism
+
+| ID | Date | Hypothesis | Verdict |
+|---|---|---|---|
+| weather | 2026-10-18 | Wind adds to the **closing** spread | do not add weather |
+| `edge-decay` | 2026-10-14 | The models' gap survives | the market absorbs it |
+
+## Running: judged only on games not yet played when written
+
+| ID | Registered | Rule | Decision rule | State on 2026-11-14 |
+|---|---|---|---|---|
+| market-only-1 [02893be7b339] | 2026-11-15 | The line alone | 150 games | 0 games |
+
+## Leads that are settled and should not be raised again
+
+- Weather, rest: tested, nothing.
+"""
+
+    def test_the_file_is_read_back(self):
+        from acql.training import history
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "h.md"
+            path.write_text(self.TEXT, encoding="utf-8")
+            found = history.entries(path)
+            self.assertEqual([(e.id, e.section) for e in found],
+                             [("weather", "closed"), ("edge-decay", "closed"), ("market-only-1", "running")])
+            self.assertEqual((found[0].question, found[0].outcome), ("Wind adds to the closing spread", "do not add weather"))
+            self.assertEqual(found[2].outcome, "0 games")
+            self.assertEqual(history.settled(path), ["Weather, rest: tested, nothing."])
+            self.assertTrue(history.known("Market Only 1", path))
+            self.assertFalse(history.known("market-only-2", path))
+            self.assertEqual(history.entries(Path(scratch) / "missing.md"), [])        # no file: an empty history
+
+    def test_the_bench_refuses_what_the_history_already_holds(self):
+        from acql.training import bench, history
+        plan = {"id": "weather", "rule": "r", "applies": "every game", "shift_favourite": 1.0, "shift_home": 0.0}
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "h.md"
+            path.write_text(self.TEXT, encoding="utf-8")
+            real_file, real_folder = history.FILE, data.folder
+            history.FILE, data.folder = path, (lambda: Path(scratch))
+            try:
+                self.assertTrue(any("experiment history" in why for why in bench.check(plan)))
+                self.assertEqual(bench.check(dict(plan, id="wind-lean-1")), [])
+                facts = bench._facts()
+                self.assertIn("edge-decay", {d["id"] for d in facts["already_tested_or_proposed"]})
+                self.assertEqual(facts["settled_do_not_raise_again"], ["Weather, rest: tested, nothing."])
+            finally:
+                history.FILE, data.folder = real_file, real_folder
+
+
+class Overnight(unittest.TestCase):
+    """The overnight run: each stage written down as it ends, picked up where it stopped, never fatal."""
+
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        self.real_folder = data.folder
+        data.folder = lambda: Path(self.scratch.name)
+
+    def tearDown(self):
+        data.folder = self.real_folder
+        self.scratch.cleanup()
+
+    def stages(self, calls, broken=()):
+        def make(name, body):
+            def go():
+                calls.append(name)
+                if name in broken:
+                    raise RuntimeError(f"{name} broke")
+                return body
+            return go
+        return {"training run": make("training run", {"skipped": "the newest run is 2.0 days old"}),
+                "saved record": make("saved record", {"piles": {"record / acql": {
+                    "games": 72, "weeks": 6, "edge": -0.0099, "low": -0.0123, "high": -0.0076,
+                    "deadeye_right": 44, "market_right": 46}}}),
+                "tests": make("tests", {"plans": [{"id": "market-only-1", "fingerprint": "02893be7b339", "games": 0,
+                                                   "edge": 0.0, "low": None, "high": None,
+                                                   "call": "running: 0 of 150 games", "weeks_to_go": None}]}),
+                "locks": make("locks", {"problems": [], "files": ["2026-w09.json"], "tracks": {}})}
+
+    def test_a_failed_stage_is_written_down_and_the_rest_still_run(self):
+        from acql.training import overnight
+        calls = []
+        status = overnight.run(now=1_794_700_000.0, year=2026, stages=self.stages(calls, broken={"saved record"}))
+        self.assertEqual(calls, list(overnight.STAGES))
+        self.assertFalse(status["stages"]["saved record"]["ok"])
+        self.assertIn("saved record broke", status["stages"]["saved record"]["error"])
+        text = (Path(self.scratch.name) / "overnight" / "latest.md").read_text(encoding="utf-8")
+        self.assertIn("1 stage(s) failed", text)
+        self.assertIn("market-only-1 [02893be7b339]: 0 games", text)
+        # started again the same day: only the stage that failed runs
+        calls.clear()
+        status = overnight.run(now=1_794_700_000.0, year=2026, stages=self.stages(calls))
+        self.assertEqual(calls, ["saved record"])
+        text = (Path(self.scratch.name) / "overnight" / "latest.md").read_text(encoding="utf-8")
+        self.assertIn("Every stage ran.", text)
+        self.assertIn("Deadeye's lead -0.0099 (-0.0123 to -0.0076); picks right 44 against the line's 46", text)
+        calls.clear()
+        overnight.run(now=1_794_700_000.0, year=2026, stages=self.stages(calls), again=True)
+        self.assertEqual(calls, list(overnight.STAGES))
+
+    def test_one_overnight_run_at_a_time(self):
+        from acql.runlock import RunLock
+        from acql.training import overnight
+        calls = []
+        with RunLock(Path(self.scratch.name) / overnight.LOCK):
+            found = overnight.run(now=1_794_700_000.0, year=2026, stages=self.stages(calls))
+        self.assertEqual((found, calls), ({"refused": "another overnight run is still going"}, []))
+
+
+class OneRunAtATime(unittest.TestCase):
+    """The weekly job's full run is never started beside one already going."""
+
+    def test_a_second_run_is_not_started_while_one_is_going(self):
+        from acql.training import __main__ as command
+        with tempfile.TemporaryDirectory() as scratch:
+            real_folder = data.folder
+            data.folder = lambda: Path(scratch)
+            try:
+                seen = []
+
+                def first(args):
+                    seen.append("first")
+                    # while the first is going, the task and the catch-up both try again
+                    seen.append(command.run_once(args, go=lambda a: seen.append("second") or 0))
+                    return 7
+
+                self.assertEqual(command.run_once(None, go=first), 7)
+                self.assertEqual(seen, ["first", None])                    # the second never ran
+                self.assertEqual(command.run_once(None, go=lambda a: 3), 3)  # free again afterwards
+            finally:
+                data.folder = real_folder
+
+    def test_the_lock_is_let_go_when_a_run_fails(self):
+        from acql.runlock import RunLock
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "x.lock"
+            with self.assertRaises(RuntimeError):
+                with RunLock(path) as mine:
+                    self.assertTrue(mine)
+                    with RunLock(path) as other:
+                        self.assertFalse(other)
+                    raise RuntimeError("the run broke")
+            with RunLock(path) as again:
+                self.assertTrue(again)
 
 
 def main() -> int:

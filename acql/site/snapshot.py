@@ -137,21 +137,53 @@ def cloud_sends() -> bool:
         return False
 
 
-def pc_should_skip(what: str) -> bool:
-    """For headless.py: the PC leaves `what` to GitHub when cloud sending is on."""
+#: GitHub's copy older than this and the PC sends for itself, cloud sending or not.
+#: Every automatic run uploads one (at most every 50 minutes), so a day without one
+#: means the uploads have stopped - as they did, unnoticed, from 2026-10-24 to 11-14.
+STALE_COPY_S = 24 * 3600
+
+
+def pc_should_skip(what: str, now: float | None = None) -> bool:
+    """For headless.py: the PC leaves `what` to GitHub when cloud sending is on -
+    unless GitHub's copy is over a day old, when its numbers would be stale and
+    the PC sends instead. (GitHub may then send too, from its old copy: a second
+    email is the price of never sending only stale numbers. If this PC is off,
+    nothing here runs and GitHub sends as before.)"""
     if in_cloud():
         return False
     try:
         if cloud_sends():
             from ..ui.pages.base import write_log
-            write_log(f"headless: {what} left to GitHub (cloud sending is on)")
-            return True
+            now = time.time() if now is None else now
+            last = float(_settings().get("last_upload") or 0)
+            if last and now - last <= STALE_COPY_S:
+                write_log(f"headless: {what} left to GitHub (cloud sending is on)")
+                return True
+            age = "has never been uploaded" if not last else f"is {(now - last) / 3600:.0f} h old"
+            write_log(f"headless: GitHub's copy {age} - this PC sends {what} itself")
+            return False
     except Exception:  # noqa: BLE001 - unsure means the PC sends, as before
         pass
     return False
 
 
 # ---- packing ----------------------------------------------------------------
+#: How mailer.seal marks a sealed secret: Windows-sealed, or only scrambled.
+SEALED_MARKS = ("dpapi:", "plain:")
+
+
+def _without_sealed(value):
+    """`value` with every sealed secret in it emptied, whatever shape it is kept
+    in: a bare sealed string, or one anywhere inside a dict or a list."""
+    if isinstance(value, str):
+        return "" if value.startswith(SEALED_MARKS) else value
+    if isinstance(value, dict):
+        return {key: _without_sealed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_sealed(item) for item in value]
+    return value
+
+
 def _db_copy(target: Path) -> None:
     """A consistent copy of the database with every sealed secret blanked."""
     from .. import store
@@ -172,9 +204,25 @@ def _db_copy(target: Path) -> None:
             store.put("odds", "key", "")
     finally:
         store.use(None)
-    # rewrite the file so the blanked values don't linger in its free space
     conn = sqlite3.connect(str(target))
     try:
+        # ...and a sealed value kept in any other shape or place. The story writer's
+        # key is a bare sealed string, which the pass above never saw: from 2026-10-24
+        # the check below refused every upload for it (314 times in three weeks), and
+        # GitHub went on sending the emails from the last copy it had.
+        rows = conn.execute("SELECT kind, key, value FROM docs "
+                            "WHERE value LIKE '%dpapi:%' OR value LIKE '%plain:%'").fetchall()
+        for kind, key, raw in rows:
+            try:
+                value = json.loads(raw)
+            except ValueError:
+                continue
+            cleaned = _without_sealed(value)
+            if cleaned != value:
+                conn.execute("UPDATE docs SET value = ? WHERE kind = ? AND key = ?",
+                             (json.dumps(cleaned), kind, key))
+        conn.commit()
+        # rewrite the file so the blanked values don't linger in its free space
         conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("VACUUM")
     finally:

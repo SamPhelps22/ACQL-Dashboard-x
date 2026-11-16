@@ -1,0 +1,20 @@
+# Optional packages. run.py does NOT read this file and the dashboard runs
+# without any of them: each is imported only where it is used, and that
+# feature says so when its package is missing.
+#
+#   pip install -r requirements-optional.txt
+#
+# No versions are pinned: the ones named are what this project was last run
+# with (2026-11-14), not tested minimums.
+#
+# The story writer, the devil's advocate, the Lab's assistant and the
+# hypothesis bench (acql/site/storyteller.py, acql/pool/advocate.py,
+# acql/lab/assistant.py, acql/training/bench.py). Also needs an API key.
+anthropic        # 2.2.0
+# The league logo as the app icon, and the picture-by-picture screen check
+# (acql/ui/brand.py, acql/ui/visualdiff.py).
+Pillow           # 12.3.0
+# Two of the strategy lab's model families (acql/training/strategylab.py).
+# Without them the lab runs its other strategies.
+lightgbm         # 4.7.0
+xgboost          # 3.4.1

@@ -31,6 +31,11 @@ STANDING_HEADERS = ["Place", "Coach", "Games right"]
 LOSER_TITLE = "Big Losers - its three likeliest against yours"
 LOSER_HEADERS = ["Week", f"{MODEL_NAME}'s three", "Its points", "Your points"]
 JOURNAL_TITLE = "Your calls against it - and whose reasons hold up"
+WON_TITLE = "What each card would have won - the week's pot, card by card"
+WON_HEADERS = ["Week", f"{MODEL_NAME}'s card was", "Best of the others", "Your card", f"{MODEL_NAME}'s card",
+               "Long shot card"]
+DIFFER_TITLE = f"Where {MODEL_NAME} and the line alone took different sides"
+DIFFER_HEADERS = ["Week", "Game", "Line alone", MODEL_NAME, "Models' lean", "Credited", "Right"]
 LONG_TITLE = "Over the long run - 2011 to 2025 under this pool's rules"
 #: Shared with The Model > Details so both pages remember the same coach.
 ME_KEY = "insights/me"
@@ -179,6 +184,31 @@ class ReportCardPage(Page):
         self.layout_.addWidget(self.journal_card)
         self._overrides: list = []
 
+        # ---- what each card would have won, and where the models changed a side
+        self.won_card = Card(WON_TITLE)
+        self.won_lead = QLabel("")
+        self.won_lead.setWordWrap(True)
+        self.won_card.add(self.won_lead)
+        self.won_box = QVBoxLayout()
+        self.won_card.body().addLayout(self.won_box)
+        self.won_note = QLabel("")
+        self.won_note.setObjectName("Muted")
+        self.won_note.setWordWrap(True)
+        self.won_card.add(self.won_note)
+        self.layout_.addWidget(self.won_card)
+
+        self.differ_card = Card(DIFFER_TITLE)
+        self.differ_lead = QLabel("")
+        self.differ_lead.setWordWrap(True)
+        self.differ_card.add(self.differ_lead)
+        self.differ_box = QVBoxLayout()
+        self.differ_card.body().addLayout(self.differ_box)
+        self.differ_note = QLabel("")
+        self.differ_note.setObjectName("Muted")
+        self.differ_note.setWordWrap(True)
+        self.differ_card.add(self.differ_note)
+        self.layout_.addWidget(self.differ_card)
+
         self.long_card = Card(LONG_TITLE)
         self.long_label = QLabel("")
         self.long_label.setWordWrap(True)
@@ -296,6 +326,8 @@ class ReportCardPage(Page):
         self._render_standing(report, card)
         self._render_losers(report)
         self._render_journal(key)
+        self._render_won(key)
+        self._render_differ()
         self._render_long_run(report)
 
     # ---- the decision journal ---------------------------------------------------
@@ -622,6 +654,75 @@ class ReportCardPage(Page):
                            numeric_columns={1, 2, 3, 4, 5, 6}, tones=tones, bold_columns={1})
         view, _ = make_table(model, stretch_column=7, row_height=28)
         self.weeks_box.addWidget(view)
+
+    # ---- what each card would have won ----------------------------------------
+    def _render_won(self, key: str | None) -> None:
+        from ...pool import cardrecord
+        self.clear_layout(self.won_box)
+        found = cardrecord.record(self.season, key)
+        self.won_card.setVisible(bool(found.rows))
+        if not found.rows:
+            return
+        self.won_lead.setText(found.sentence())
+
+        def cell(score) -> str:
+            if score is None:
+                return "—"
+            place = _ordinal(score.place) + (" (shared)" if score.first and score.tied else "")
+            return f"{score.regular} right · {place} · {score.net:+.0f}"
+        rows, tones = [], {}
+        order = (cardrecord.YOURS, cardrecord.LIKELIEST, cardrecord.LONG_SHOT)
+        for i, r in enumerate(reversed(found.rows)):
+            kept = {cardrecord.RECORD: "kept before the deadline", cardrecord.LATE: "saved after the deadline",
+                    cardrecord.REBUILT: "rebuilt afterwards"}[r.status]
+            rows.append([r.week, kept, r.best_other, *(cell(r.cards.get(card)) for card in order)])
+            if r.status != cardrecord.RECORD:
+                tones[(i, 1)] = "muted"
+            for col, card in enumerate(order, start=3):
+                score = r.cards.get(card)
+                if score is not None and score.first:
+                    tones[(i, col)] = "good"
+        table = TableModel(WON_HEADERS, rows, palette=self.palette, numeric_columns={2}, tones=tones,
+                           bold_columns={0})
+        view, _ = make_table(table, stretch_column=1, row_height=28)
+        self.won_box.addWidget(view)
+        every = [found.totals(card) for card in order]
+        self.won_note.setText(
+            "Each cell: game picks right, where that total would have finished, and the week's points - "
+            "the pot's share for the best total, otherwise minus a point a game behind it. Only the game picks "
+            "differ: each card is given the Big Loser points you really scored that week and is played against "
+            "the other coaches' real totals, so your own column is your official week. "
+            f"Every week shown, rebuilt ones included: you {every[0].regular} right and {every[0].net:+.0f}, "
+            f"{MODEL_NAME}'s card {every[1].regular} and {every[1].net:+.0f}, the long shot {every[2].regular} "
+            f"and {every[2].net:+.0f} - but a card rebuilt afterwards had lines no card could have used, "
+            "so only the weeks kept before the deadline are a record.")
+
+    # ---- where the models changed a side --------------------------------------
+    def _render_differ(self) -> None:
+        from ...model import disagree
+        self.clear_layout(self.differ_box)
+        found = disagree.ledger(self.season)
+        self.differ_card.setVisible(bool(found.compared or found.rows))
+        self.differ_lead.setText(found.sentence())
+        rows, tones = [], {}
+        for i, r in enumerate(found.rows):
+            right = ("to play" if not r.decided else MODEL_NAME if r.model_right else
+                     "the line" if r.line_right else "neither")
+            rows.append([r.week, r.matchup, f"{r.line_side} {r.line_chance:.0%}",
+                         f"{r.model_side} {r.model_chance:.0%}",
+                         "" if r.edge is None else f"{r.edge:+.1f} home", r.winner or "to play", right])
+            if r.decided:
+                tones[(i, 6)] = "good" if r.model_right else "bad" if r.line_right else "muted"
+        if rows:
+            table = TableModel(DIFFER_HEADERS, rows, palette=self.palette, tones=tones, bold_columns={0})
+            view, _ = make_table(table, stretch_column=1, row_height=28)
+            self.differ_box.addWidget(view)
+        self.differ_note.setText(
+            f"'Line alone' is the betting line put through the pool's rule with none of the computer models; "
+            f"{MODEL_NAME} is the same line nudged by them. Both are priced again from the numbers each week was "
+            "held to at its deadline, so this is a replay, not the card as it was saved (the deadline view "
+            "below shows that). 'Models' lean' is how far the models sat from the line, in points toward the "
+            "home side. Games priced from a spread you typed are left out.")
 
     # ---- big losers -------------------------------------------------------------
     def _render_losers(self, report: reportcard.Report) -> None:

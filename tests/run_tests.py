@@ -3863,6 +3863,96 @@ class TestTrainingCatchUp(_ScratchStore):
         finally:
             challengers.read = original
 
+    def test_the_night_run_starts_the_early_research_lock_once(self):
+        from unittest import mock
+        from acql import headless
+        now = 1_790_000_000.0
+        lab = Path(tempfile.mkdtemp())
+        started = []
+        try:
+            with mock.patch.object(headless, "_week_ahead", return_value=11), \
+                    mock.patch.object(headless.results, "season_year", return_value=2026), \
+                    mock.patch.object(headless.oddslock, "lock_time", return_value=now + 15 * 3600):
+                go = lambda **kw: headless._early_research_lock(now=kw.pop("at", now), start=started.append,
+                                                                folder=lab, **kw)
+                self.assertFalse(go())                                     # no research run: nothing to lock from
+                (lab / "latest").mkdir()
+                (lab / "latest" / "results.json").write_text("{}")
+                self.assertFalse(go(dry_run=True))
+                self.assertTrue(go())                                      # 15 hours before the deadline
+                self.assertEqual(started, [[sys.executable, "-m", "acql.training", "lab", "lock", "--early"]])
+                self.assertFalse(go(at=now + 600))                         # not again ten minutes later
+                self.assertTrue(go(at=now + 3 * 3600))                     # it left no lock: tried again later
+                (lab / "locked").mkdir()
+                (lab / "locked" / "2026-w11.early.json").write_text("{}")
+                self.assertFalse(go(at=now + 6 * 3600))                    # written: done for the week
+            with mock.patch.object(headless, "_week_ahead", return_value=12), \
+                    mock.patch.object(headless.results, "season_year", return_value=2026), \
+                    mock.patch.object(headless.oddslock, "lock_time", return_value=now + 3 * 86400):
+                self.assertFalse(headless._early_research_lock(now=now, start=started.append, folder=lab))  # too early
+            self.assertEqual(len(started), 2)
+        finally:
+            shutil.rmtree(lab, ignore_errors=True)
+
+
+class TestJobHealth(_ScratchStore):
+    """What went wrong for weeks with nothing on screen: an upload refused, a lock missed, a job run late."""
+
+    def test_the_copy_for_github_is_watched(self):
+        from acql import readiness, store
+        now = 1_790_000_000.0
+        self.assertIsNone(readiness._cloud_copy(now))                                 # never set up
+        store.put("settings", "cloud", {"sealed_key": "k", "sending": True, "last_upload": now - 3600, "size": 5 << 20})
+        fine = readiness._cloud_copy(now)
+        self.assertEqual((fine.state, fine.headline), (readiness.OK, "Uploaded 60 min ago (5 MB)"))
+        store.put("settings", "cloud", {"sealed_key": "k", "sending": True, "last_upload": now - 21 * 86400})
+        stuck = readiness._cloud_copy(now)                                            # 2026-10-24 to 11-14
+        self.assertEqual(stuck.state, readiness.BAD)
+        self.assertIn("21 days ago", stuck.headline)
+        store.put("settings", "cloud", {"sealed_key": "k", "sending": False, "last_upload": now - 21 * 86400})
+        self.assertEqual(readiness._cloud_copy(now).state, readiness.NOTE)            # this computer sends: no harm
+        store.put("settings", "cloud", {"sealed_key": "k", "sending": True})
+        self.assertEqual(readiness._cloud_copy(now).state, readiness.BAD)             # never uploaded at all
+
+    def test_the_research_lock_is_watched(self):
+        from acql import readiness
+        lab = Path(tempfile.mkdtemp())
+        try:
+            self.assertIsNone(readiness._research_lock(2026, 11, 86400.0, 10, folder=lab))    # no research run
+            (lab / "latest").mkdir()
+            (lab / "latest" / "results.json").write_text("{}")
+            (lab / "locked").mkdir()
+            missed, due = readiness._research_lock(2026, 11, 2 * 86400.0, 10, folder=lab)
+            self.assertEqual((missed.state, due.state), (readiness.NOTE, readiness.NOTE))
+            self.assertIn("Week 10's research forecasts were never locked", missed.headline)
+            soon = readiness._research_lock(2026, 11, 2 * 3600.0, None, folder=lab)
+            self.assertEqual((len(soon), soon[0].state), (1, readiness.WARN))                # two hours to go
+            (lab / "locked" / "2026-w11.early.json").write_text("{}")
+            early = readiness._research_lock(2026, 11, 2 * 3600.0, None, folder=lab)
+            self.assertEqual((early[0].state, early[0].headline), (readiness.OK, "Week 11: the early lock is written"))
+            (lab / "locked" / "2026-w11.json").write_text("{}")
+            self.assertIn("are locked", readiness._research_lock(2026, 11, 3600.0, None, folder=lab)[0].headline)
+            gone = readiness._research_lock(2026, 12, -3600.0, None, folder=lab)             # past its deadline, unlocked
+            self.assertEqual((len(gone), gone[0].state), (1, readiness.NOTE))
+            self.assertIn("Week 12", gone[0].headline)
+        finally:
+            shutil.rmtree(lab, ignore_errors=True)
+
+    def test_a_deadline_job_that_ran_late_says_so(self):
+        from acql import readiness
+        noon = time.mktime((2026, 11, 12, 12, 0, 0, 0, 0, -1))                        # Thursday of week 10
+        self.assertIsNone(readiness.ran_late("ACQL Training", noon + 45 * 60))        # 12:45 for a 12:30 job
+        self.assertEqual(readiness.ran_late("ACQL Training", noon + 4 * 3600 + 17 * 60), 3 * 3600 + 47 * 60)
+        self.assertIsNone(readiness.ran_late("ACQL Daily", noon + 9 * 3600))          # not a deadline job
+        now = noon + 12 * 3600
+        states = {name: {"found": True, "last": noon + 11 * 3600 + 51 * 60, "next": None, "result": 0}
+                  for name, _what, _limit in readiness.TASKS}                         # all at 11:51 pm, as on 2026-11-12
+        by = {c.name: c for c in readiness._tasks(states, now)}
+        self.assertEqual(by["The card email job"].state, readiness.NOTE)
+        self.assertTrue(by["The card email job"].headline.startswith("Ran 12 h late"))
+        self.assertTrue(by["The weekly training run"].headline.startswith("Ran 11 h late"))
+        self.assertEqual(by["The nightly run"].state, readiness.OK)
+
 
 class TestMeaningfulAlerts(_ScratchStore):
     """Only a pick changing side, or a deadline close with no card saved, is worth an email."""

@@ -105,13 +105,21 @@ def handler_for(center: Center):
             return self._json(404, {"error": "not found"})
 
         def do_POST(self):
+            # The body is read before any refusal is sent. A reply sent while the request
+            # is still unread makes Windows reset the connection: about one refused
+            # request in ten reached the page as a network error, not the reason.
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                size = -1
+            if size < 0 or size > MAX_BODY:
+                self.close_connection = True
+                return self._json(413, {"error": "too large"}) if size > 0 else self._json(400, {"error": "bad length"})
+            raw = self.rfile.read(size) if size else b""
             if not self._local() or self.headers.get(HEADER) != "1":
                 return self._json(403, {"error": "local only"})
-            size = int(self.headers.get("Content-Length") or 0)
-            if size > MAX_BODY:
-                return self._json(413, {"error": "too large"})
             try:
-                body = json.loads(self.rfile.read(size) or b"{}")
+                body = json.loads(raw or b"{}")
             except ValueError:
                 return self._json(400, {"error": "not JSON"})
             path = self.path.split("?")[0]

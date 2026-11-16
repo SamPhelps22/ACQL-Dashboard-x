@@ -13,6 +13,13 @@ fingerprint of the one before it. Rules:
 
     one file a week   opened with exclusive create: a second lock for the same
                       week is refused, whatever it would say
+    an early lock     from 2026 week 11 a week may also have ONE early lock
+                      (<season>-w<week>.early.json), written by the night run on
+                      deadline day for the weeks the computer is asleep at midday.
+                      It is in the same chain and obeys every rule here. The rule
+                      for which file is scored was fixed before any such week was
+                      played: the main lock when there is one, otherwise the
+                      early one - always the last one written before the deadline
     before the lock   a lock at or after the deadline is refused
     read-only         the file is marked read-only once written
     checkable         `verify` re-reads every file against the chain; a file
@@ -42,6 +49,15 @@ CHAIN = "chain.jsonl"
 #: The weekly job (Tue/Wed/Thu 12:30) locks only this close to the deadline, so the
 #: Thursday run - with the freshest line - is the one that locks.
 LOCK_WINDOW_S = 12 * 3600
+#: The early lock's file is named <season>-w<week>.early.json.
+EARLY = ".early"
+#: An early lock is written this close to the deadline: the 3 am run on deadline
+#: day (15 hours before a 6 pm deadline) is the one meant. Only weeks 8 and 10 of
+#: 2026's first three lab weeks went unlocked - the midday job ran after the
+#: deadline or not at all - and an unlocked week can never be judged.
+EARLY_WINDOW_S = 20 * 3600
+#: Two locks being written at once wait for each other this long (the chain is one file).
+CHAIN_WAIT_S = 60.0
 
 
 class LockRefused(RuntimeError):
@@ -54,8 +70,27 @@ def folder(root: Path | None = None) -> Path:
     return where
 
 
-def path_for(season: int, week: int, root: Path | None = None) -> Path:
-    return folder(root) / f"{int(season)}-w{int(week):02d}.json"
+def path_for(season: int, week: int, root: Path | None = None, *, early: bool = False) -> Path:
+    return folder(root) / f"{int(season)}-w{int(week):02d}{EARLY if early else ''}.json"
+
+
+def is_early(path: Path) -> bool:
+    return path.name.endswith(EARLY + ".json")
+
+
+def week_of(path: Path) -> str:
+    """"2026-w11" for either of a week's files."""
+    return path.name.split(".")[0]
+
+
+def week_files(root: Path | None = None) -> list[Path]:
+    """The one file that counts for each locked week, in week order: the main
+    lock when there is one, otherwise the early one."""
+    main: dict[str, Path] = {}
+    early: dict[str, Path] = {}
+    for path in folder(root).glob("*-w*.json"):
+        (early if is_early(path) else main)[week_of(path)] = path
+    return [main.get(week) or early[week] for week in sorted(set(main) | set(early))]
 
 
 def _canonical(body: dict) -> bytes:
@@ -72,35 +107,52 @@ def _entry_mark(entry: dict) -> str:
 
 
 def lock(season: int, week: int, deadline: float, forecasts: list[dict], about: dict | None = None, *,
-         now: float | None = None, root: Path | None = None) -> Path:
-    """Write a week's forecasts for good. Refused after the deadline or if the week is already locked."""
+         now: float | None = None, root: Path | None = None, early: bool = False) -> Path:
+    """Write a week's forecasts for good. Refused after the deadline or if the week is already
+    locked. `early` writes the week's early lock instead - refused once the main lock exists."""
+    from ..runlock import RunLock
     now = time.time() if now is None else now
     if not deadline or now >= float(deadline):
         raise LockRefused(f"{season} week {week}: the deadline has passed - too late to lock")
     if not forecasts:
         raise LockRefused(f"{season} week {week}: nothing to lock")
-    path = path_for(season, week, root)
+    path = path_for(season, week, root, early=early)
     body = {"season": int(season), "week": int(week), "deadline": float(deadline), "locked_at": float(now),
             "locked_utc": time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(now)), "about": about or {},
             "forecasts": forecasts}
+    if early:
+        body["kind"] = "early"                      # a main lock's file is written exactly as it always was
     raw = json.dumps(body, indent=1, sort_keys=True, default=lab._json).encode("utf-8")
-    try:
-        with open(path, "xb") as handle:            # exclusive: never over an existing lock
-            handle.write(raw)
-    except FileExistsError:
-        raise LockRefused(f"{season} week {week} is already locked ({path.name}) - a lock is never rewritten")
-    try:
-        os.chmod(path, stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
-    except OSError:
-        pass
-    chain = _chain(root)
-    entry = {"season": int(season), "week": int(week), "file": path.name,
-             "sha256": hashlib.sha256(raw).hexdigest(), "locked_at": float(now),
-             "previous": chain[-1]["mark"] if chain else ""}
-    entry["mark"] = _entry_mark(entry)
-    with open(folder(root) / CHAIN, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(entry) + "\n")
-    return path
+    # One writer at a time: each chain entry carries the mark of the one before it, so two
+    # locks written together (the night run's early one, the midday job's) must take turns.
+    waited = time.monotonic()
+    while True:
+        with RunLock(folder(root) / "chain.lock") as mine:
+            if mine:
+                if early and path_for(season, week, root).exists():
+                    raise LockRefused(f"{season} week {week} already has its main lock - no early one is written after it")
+                try:
+                    with open(path, "xb") as handle:            # exclusive: never over an existing lock
+                        handle.write(raw)
+                except FileExistsError:
+                    raise LockRefused(f"{season} week {week} is already locked ({path.name}) - a lock is never rewritten")
+                try:
+                    os.chmod(path, stat.S_IREAD | stat.S_IRGRP | stat.S_IROTH)
+                except OSError:
+                    pass
+                chain = _chain(root)
+                entry = {"season": int(season), "week": int(week), "file": path.name,
+                         "sha256": hashlib.sha256(raw).hexdigest(), "locked_at": float(now),
+                         "previous": chain[-1]["mark"] if chain else ""}
+                if early:
+                    entry["kind"] = "early"
+                entry["mark"] = _entry_mark(entry)
+                with open(folder(root) / CHAIN, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(entry) + "\n")
+                return path
+        if time.monotonic() - waited > CHAIN_WAIT_S:
+            raise LockRefused(f"{season} week {week}: another lock was still being written - not locked")
+        time.sleep(0.5)
 
 
 def verify(root: Path | None = None) -> list[str]:
@@ -125,6 +177,13 @@ def verify(root: Path | None = None) -> list[str]:
             body = json.loads(path.read_bytes())
             if body.get("locked_at", 0) >= body.get("deadline", 0):
                 problems.append(f"{entry.get('file')}: locked after its deadline")
+            if is_early(path):
+                main = path_for(body.get("season", 0), body.get("week", 0), root)
+                try:
+                    if main.exists() and json.loads(main.read_bytes()).get("locked_at", 0) <= body.get("locked_at", 0):
+                        problems.append(f"{entry.get('file')}: an early lock written after the week's main lock")
+                except (OSError, ValueError):
+                    pass                    # the main file's own entry reports what is wrong with it
     for path in folder(root).glob("*-w*.json"):
         if path.name not in named:
             problems.append(f"{path.name}: not in the chain - written outside the lock")
@@ -309,11 +368,15 @@ def deadline_for(season: int, week: int) -> float | None:
     return float(kept.min()) if len(kept) else None
 
 
-def lock_week(season: int, week: int, *, now: float | None = None, window: float | None = LOCK_WINDOW_S) -> str:
-    """Lock this week if it is time (within `window` of the deadline) and not done. Says what happened."""
+def lock_week(season: int, week: int, *, now: float | None = None, window: float | None = LOCK_WINDOW_S,
+              early: bool = False) -> str:
+    """Lock this week if it is time (within `window` of the deadline) and not done. Says what
+    happened. `early` writes the week's early lock (pass EARLY_WINDOW_S as its window)."""
     now = time.time() if now is None else now
     if path_for(season, week).exists():
         return f"{season} week {week} is already locked"
+    if early and path_for(season, week, early=True).exists():
+        return f"{season} week {week} already has its early lock"
     deadline = deadline_for(season, week)
     if deadline is None:
         return f"{season} week {week}: no deadline on the books - not locked"
@@ -324,7 +387,7 @@ def lock_week(season: int, week: int, *, now: float | None = None, window: float
     made, about = forecasts(season, week)
     if not made:
         return f"{season} week {week}: nothing to lock ({about.get('why')})"
-    path = lock(season, week, deadline, made, about, now=now)
+    path = lock(season, week, deadline, made, about, now=now, early=early)
     return f"locked {len(made)} games in {path.name}" + (f"; {len(about['skipped'])} without a line yet"
                                                         if about.get("skipped") else "")
 
@@ -338,14 +401,14 @@ def score(root: Path | None = None) -> dict:
     came = books.set_index("game")["credited_home"]
     totals: dict[str, dict] = {}
     weeks = []
-    for path in sorted(folder(root).glob("*-w*.json")):
+    for path in week_files(root):               # one file a week: the main lock, else the early one
         body = json.loads(path.read_text(encoding="utf-8"))
         if body["forecasts"] and "tracks" in body["forecasts"][0]:
             continue                            # a two-track lock: see judge()
         graded = [f for f in body["forecasts"] if f["game"] in came.index and not pd.isna(came[f["game"]])]
         if not graded:
             continue
-        weeks.append(path.stem)
+        weeks.append(week_of(path))
         for f in graded:
             y = float(came[f["game"]])
             for sid, p in f["chances"].items():
@@ -374,7 +437,7 @@ def locked_rows(root: Path | None = None, books: pd.DataFrame | None = None) -> 
     idx = books.drop_duplicates("game", keep="last").set_index("game")
     credited = idx["credited_home"] if "credited_home" in idx else pd.Series(np.nan, index=idx.index)
     margin = idx["home_points"].astype(float) - idx["away_points"].astype(float)
-    for path in sorted(folder(root).glob("*-w*.json")):
+    for path in week_files(root):               # one file a week: the main lock, else the early one
         body = json.loads(path.read_text(encoding="utf-8"))
         for f in body.get("forecasts", []):
             if "tracks" not in f or f["game"] not in idx.index:
@@ -385,7 +448,7 @@ def locked_rows(root: Path | None = None, books: pd.DataFrame | None = None) -> 
                 y = credited[f["game"]] if track == "acql" else lab.home_won(np.array([margin[f["game"]]]))[0]
                 if y is None or pd.isna(y):
                     continue
-                out[track].append({"game": f["game"], "week": path.stem, "y": float(y), **said})
+                out[track].append({"game": f["game"], "week": week_of(path), "y": float(y), **said})
     return {t: pd.DataFrame(v) for t, v in out.items()}
 
 

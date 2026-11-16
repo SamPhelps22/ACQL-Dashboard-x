@@ -49,6 +49,8 @@ SHOCK_WEEKS = 4
 FEW = 20
 VALUE_TITLE = "Closing line value - did the line come round to the picks?"
 TAUGHT_TITLE = "Challengers taught on past seasons - is any clearly better than the rule in use?"
+COMPARE_TITLE = f"Is {MODEL_NAME} working? Against the line alone - did the home side win"
+COMPARE_ACQL_TITLE = f"Is {MODEL_NAME} working? Against the line alone - was its side credited (the picks)"
 PFM_TITLE = "Pro Football Mania's ratings - do they add anything to the card? (shadow only)"
 PREREG_TITLE = "Tests written down before their games (shadow only)"
 LIVE_TITLE = "Game Day's live chances, checked against how games ended"
@@ -155,6 +157,11 @@ class ModelLabPage(Page):
         self.weeks_box = QVBoxLayout()
         self.weeks_card.body().addLayout(self.weeks_box)
 
+        self.extra["compare"] = self._card(COMPARE_TITLE)
+        self.compare_lead = QLabel("")
+        self.compare_lead.setWordWrap(True)
+        self.extra["compare_acql"] = self._card(COMPARE_ACQL_TITLE)
+        self.extra["compare_acql"][0].body().insertWidget(1, self.compare_lead)
         self.extra["taught"] = self._card(TAUGHT_TITLE)
         self.taught_lead = QLabel("")
         self.taught_lead.setWordWrap(True)
@@ -202,7 +209,7 @@ class ModelLabPage(Page):
         for tiles, cards in (
             (self._tiles, (self.lab_card, card("duel"), card("parts"), self.weeks_card, self.recipes_card)),
             (self._more_tiles, (card("form"), self.explorer_card, card("shocks"), card("calib"))),
-            ((), (card("taught"), card("prereg"), card("live"), card("pfm"), card("pfm_week"), card("kinds"), card("kinds_by_season"),
+            ((), (card("compare_acql"), card("compare"), card("taught"), card("prereg"), card("live"), card("pfm"), card("pfm_week"), card("kinds"), card("kinds_by_season"),
                   card("seasons"))),
             ((), (card("record"), self.value_card, card("cover"), self.versions_card)),
         ):
@@ -336,6 +343,7 @@ class ModelLabPage(Page):
         self._update_calibration(lab)
         self._update_coverage(lab)
         self._update_weeks(lab)
+        self._update_compare()
         self._update_taught()
         self._update_pfm()
         self._update_prereg()
@@ -831,6 +839,30 @@ class ModelLabPage(Page):
                          f"0.25 is a coin flip, lower is better): {brier}. Calls from the same game lean "
                          "together, so the bands are less sure than their counts suggest. Nothing here "
                          "changes Game Day; it is for watching."))
+
+    def _update_compare(self) -> None:
+        from ...model import comparison
+        found = comparison.build()
+        tones = lambda rows: {(i, 5): ("good" if r.reading.startswith(f"{MODEL_NAME} ahead") else  # noqa: E731
+                                       "bad" if r.reading.startswith("the line ahead") else "muted")
+                              for i, r in enumerate(rows) if r.edge is not None}
+        acql = found.rows[comparison.ACQL]
+        prob = found.rows[comparison.PROBABILITY]
+        self.compare_lead.setText(found.headline())
+        self._fill("compare_acql", comparison.HEADERS, [r.cells() for r in acql], numeric_columns={1, 2},
+                   tones=tones(acql), note=(
+                       "Each row is a different way of measuring the same thing: whether the side Deadeye picks, "
+                       "under the pool's line, beats the side the betting line alone would pick. 'Deadeye's lead' "
+                       "is log loss a game, positive in Deadeye's favour; 'Picks right' is Deadeye's against the "
+                       "line's. Only the first row is a record - the cards as saved before each deadline. The "
+                       "archive rows are walked forward over past seasons, the replay is this season priced again, "
+                       "and the pre-registered test counts only games after it was written."
+                       if acql else "Nothing scored yet: the weekly training job and the overnight run write these."))
+        self._fill("compare", comparison.HEADERS, [r.cells() for r in prob], numeric_columns={1, 2},
+                   tones=tones(prob), note=(
+                       "The same, on the straight-up question: did the home side win, by Deadeye's chances "
+                       "against the line's. Kept apart from the picks above, and never added to them."
+                       if prob else ""))
 
     def _update_prereg(self) -> None:
         """The pre-registered tests' standing, read from the file the training job leaves."""

@@ -119,6 +119,16 @@ flagged and also scored without them. Weeks 6-7 match. The books' re-priced Dead
 0.033 on average (up to 0.29) and takes the other side on 4 of 43 games: the lab's Deadeye is a reconstruction,
 not the record.
 
+## The early lock (2026-11-15, in force from week 11)
+
+The weekly lock ran only from the 12:30 job on deadline day, and this PC is usually asleep then: of the first three lab
+weeks only week 9 was locked. From week 11 the daily job, at about 3 am on deadline day, also writes one **early lock**
+(`locked/<season>-w<week>.early.json`, `lab lock --early`): same chain, exclusive create, read-only, refused after the
+deadline and refused once the main lock exists. **Which file is scored was fixed before any such week was played: the main
+lock when there is one, otherwise the early one** (`lablocks.week_files`). `PROTOCOL_2`, its finalists and its gates are
+unchanged. An early lock uses the line as it stood about 15 hours before the deadline, so a week scored from one is on a
+slightly older line than a week scored from a main lock; both are before the deadline.
+
 ## What happens next (nothing automatic changes a pick)
 
 - **Each week:** the training task's Thursday run locks the finalists' forecasts for the coming week (12 hours or less

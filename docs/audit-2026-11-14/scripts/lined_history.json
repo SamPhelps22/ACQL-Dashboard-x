@@ -1,0 +1,268 @@
+{
+ "opening": {
+  "1999-2009": {
+   "games": 687,
+   "favourite_credited": 0.4847,
+   "se": 0.0172,
+   "curve_says": 0.4789,
+   "favourite_won_outright": 0.7933,
+   "won_by_exactly_the_line": 0.0233
+  },
+  "2010-2017": {
+   "games": 665,
+   "favourite_credited": 0.4887,
+   "se": 0.0185,
+   "curve_says": 0.477,
+   "favourite_won_outright": 0.7985,
+   "won_by_exactly_the_line": 0.0331
+  },
+  "2018-2025": {
+   "games": 672,
+   "favourite_credited": 0.4762,
+   "se": 0.018,
+   "curve_says": 0.4799,
+   "favourite_won_outright": 0.7589,
+   "won_by_exactly_the_line": 0.0372
+  },
+  "all": {
+   "games": 2024,
+   "favourite_credited": 0.4832,
+   "se": 0.0103,
+   "curve_says": 0.4786,
+   "favourite_won_outright": 0.7836,
+   "won_by_exactly_the_line": 0.0311
+  },
+  "spread 6.5-7.5": {
+   "games": 927,
+   "favourite_credited": 0.4962,
+   "curve_says": 0.4688
+  },
+  "spread 8-10": {
+   "games": 593,
+   "favourite_credited": 0.4604,
+   "curve_says": 0.4755
+  },
+  "spread 10.5-13.5": {
+   "games": 375,
+   "favourite_credited": 0.4853,
+   "curve_says": 0.5026
+  },
+  "spread 14+": {
+   "games": 129,
+   "favourite_credited": 0.4884,
+   "curve_says": 0.4936
+  },
+  "half-point spread (rounded up)": {
+   "games": 984,
+   "favourite_credited": 0.498,
+   "curve_says": 0.4913
+  },
+  "whole-number spread (plus one)": {
+   "games": 1040,
+   "favourite_credited": 0.4692,
+   "curve_says": 0.4666
+  }
+ },
+ "midweek": {
+  "2010-2017": {
+   "games": 430,
+   "favourite_credited": 0.4814,
+   "se": 0.0253,
+   "curve_says": 0.4761,
+   "favourite_won_outright": 0.7884,
+   "won_by_exactly_the_line": 0.0395
+  },
+  "2018-2025": {
+   "games": 713,
+   "favourite_credited": 0.4755,
+   "se": 0.0172,
+   "curve_says": 0.48,
+   "favourite_won_outright": 0.7784,
+   "won_by_exactly_the_line": 0.0281
+  },
+  "all": {
+   "games": 1143,
+   "favourite_credited": 0.4777,
+   "se": 0.0144,
+   "curve_says": 0.4786,
+   "favourite_won_outright": 0.7822,
+   "won_by_exactly_the_line": 0.0324
+  },
+  "spread 6.5-7.5": {
+   "games": 543,
+   "favourite_credited": 0.4751,
+   "curve_says": 0.469
+  },
+  "spread 8-10": {
+   "games": 320,
+   "favourite_credited": 0.4437,
+   "curve_says": 0.4755
+  },
+  "spread 10.5-13.5": {
+   "games": 203,
+   "favourite_credited": 0.5271,
+   "curve_says": 0.5027
+  },
+  "spread 14+": {
+   "games": 77,
+   "favourite_credited": 0.5065,
+   "curve_says": 0.4949
+  },
+  "half-point spread (rounded up)": {
+   "games": 565,
+   "favourite_credited": 0.492,
+   "curve_says": 0.4907
+  },
+  "whole-number spread (plus one)": {
+   "games": 578,
+   "favourite_credited": 0.4637,
+   "curve_says": 0.4666
+  }
+ },
+ "updated": {
+  "1999-2009": {
+   "games": 980,
+   "favourite_credited": 0.4551,
+   "se": 0.0148,
+   "curve_says": 0.4778,
+   "favourite_won_outright": 0.7765,
+   "won_by_exactly_the_line": 0.0255
+  },
+  "2010-2017": {
+   "games": 707,
+   "favourite_credited": 0.4866,
+   "se": 0.0171,
+   "curve_says": 0.4765,
+   "favourite_won_outright": 0.7935,
+   "won_by_exactly_the_line": 0.024
+  },
+  "2018-2025": {
+   "games": 727,
+   "favourite_credited": 0.4718,
+   "se": 0.0168,
+   "curve_says": 0.48,
+   "favourite_won_outright": 0.7868,
+   "won_by_exactly_the_line": 0.0358
+  },
+  "all": {
+   "games": 2414,
+   "favourite_credited": 0.4693,
+   "se": 0.0094,
+   "curve_says": 0.4781,
+   "favourite_won_outright": 0.7846,
+   "won_by_exactly_the_line": 0.0282
+  },
+  "spread 6.5-7.5": {
+   "games": 1108,
+   "favourite_credited": 0.4603,
+   "curve_says": 0.468
+  },
+  "spread 8-10": {
+   "games": 676,
+   "favourite_credited": 0.4615,
+   "curve_says": 0.4744
+  },
+  "spread 10.5-13.5": {
+   "games": 439,
+   "favourite_credited": 0.5011,
+   "curve_says": 0.5025
+  },
+  "spread 14+": {
+   "games": 191,
+   "favourite_credited": 0.4764,
+   "curve_says": 0.4936
+  },
+  "half-point spread (rounded up)": {
+   "games": 1171,
+   "favourite_credited": 0.4791,
+   "curve_says": 0.4904
+  },
+  "whole-number spread (plus one)": {
+   "games": 1243,
+   "favourite_credited": 0.4602,
+   "curve_says": 0.4664
+  }
+ },
+ "closing": {
+  "1999-2009": {
+   "games": 974,
+   "favourite_credited": 0.461,
+   "se": 0.0145,
+   "curve_says": 0.479,
+   "favourite_won_outright": 0.7772,
+   "won_by_exactly_the_line": 0.0267
+  },
+  "2010-2017": {
+   "games": 675,
+   "favourite_credited": 0.4859,
+   "se": 0.0179,
+   "curve_says": 0.4763,
+   "favourite_won_outright": 0.7985,
+   "won_by_exactly_the_line": 0.0207
+  },
+  "2018-2025": {
+   "games": 724,
+   "favourite_credited": 0.4696,
+   "se": 0.0178,
+   "curve_says": 0.4804,
+   "favourite_won_outright": 0.7942,
+   "won_by_exactly_the_line": 0.0345
+  },
+  "all": {
+   "games": 2373,
+   "favourite_credited": 0.4707,
+   "se": 0.0096,
+   "curve_says": 0.4786,
+   "favourite_won_outright": 0.7885,
+   "won_by_exactly_the_line": 0.0274
+  },
+  "spread 6.5-7.5": {
+   "games": 1054,
+   "favourite_credited": 0.4744,
+   "curve_says": 0.4677
+  },
+  "spread 8-10": {
+   "games": 664,
+   "favourite_credited": 0.4533,
+   "curve_says": 0.4759
+  },
+  "spread 10.5-13.5": {
+   "games": 447,
+   "favourite_credited": 0.4944,
+   "curve_says": 0.5015
+  },
+  "spread 14+": {
+   "games": 208,
+   "favourite_credited": 0.4567,
+   "curve_says": 0.4938
+  },
+  "half-point spread (rounded up)": {
+   "games": 1177,
+   "favourite_credited": 0.4834,
+   "curve_says": 0.4902
+  },
+  "whole-number spread (plus one)": {
+   "games": 1196,
+   "favourite_credited": 0.4582,
+   "curve_says": 0.4673
+  }
+ },
+ "stale_opening_to_midweek": {
+  "games": 1081,
+  "always_favourite": 0.4866,
+  "se": 0.0146,
+  "app_rule": 0.5328,
+  "app_rule_se": 0.0145,
+  "rule_takes_favourite": 0.3154,
+  "2010-2017": {
+   "games": 409,
+   "always_underdog": 0.4963,
+   "app_rule": 0.5061
+  },
+  "2018-2025": {
+   "games": 672,
+   "always_underdog": 0.5238,
+   "app_rule": 0.5491
+  }
+ }
+}
