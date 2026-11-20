@@ -15,6 +15,9 @@ website stays current whether or not anyone has the dashboard open:
     python -m acql.headless --brief     the Sunday morning brief: top calls, line
                                         moves since open, odds budget - from
                                         stored lines only (sundaybrief.py)
+    python -m acql.headless --predictions
+                                        only The Prediction Tracker's CSV for the
+                                        week ahead, into the predictions folder
 
 schedule.ps1 registers all three: --daily at 3am, --poll every ten minutes
 on game days, --email at noon on Tuesday, Wednesday and Thursday. Everything it does goes in the dashboard's log (acql-log.txt),
@@ -137,13 +140,14 @@ def _lines_due(now: float | None = None) -> int | None:
     return week if now - predictions.market_time(week) >= every else None
 
 
-def _download_predictions(season, week: int) -> None:
-    """The Prediction Tracker's file, kept only when it is this week's games."""
+def _download_predictions(season, week: int, force: bool = False) -> None:
+    """The Prediction Tracker's file, kept only when it is this week's games.
+    force: fetch even when it was looked for within the hour (the 1pm run)."""
     import tempfile
     import urllib.request
     from . import store
     try:
-        if time.time() - float(store.get("headless", "predictions_tried", 0) or 0) < PREDICTIONS_EVERY:
+        if not force and time.time() - float(store.get("headless", "predictions_tried", 0) or 0) < PREDICTIONS_EVERY:
             return
         store.put("headless", "predictions_tried", time.time())
     except store.StoreError:
@@ -192,6 +196,22 @@ def _download_predictions(season, week: int) -> None:
     got, where, fresh = predictions.refresh_from_disk(
         week, getattr(season, "workbook_path", None), games, locked=False)
     _log(f"week {week} predictions downloaded: {len(got)} games" + ("" if fresh else " (unchanged)"))
+
+
+def pull_predictions() -> int:
+    """--predictions: The Prediction Tracker's CSV for the week ahead, and nothing else.
+    Scheduled at 1pm Tuesday to Thursday (schedule.ps1, "ACQL Predictions")."""
+    settings = Settings.load()
+    season = load_season(settings, AliasTable.load())
+    week = _week_ahead(results.season_year(season), time.time())
+    if week is None or season.weeks.get(week) is None:
+        _log("predictions pull: no week open to pick - nothing fetched")
+        return 0
+    if oddslock.locked_for(season, week):
+        _log(f"predictions pull: week {week} is locked - its file is left as it was")
+        return 0
+    _download_predictions(season, week, force=True)
+    return 0
 
 
 def _fetch_lines(season, week: int) -> None:
@@ -893,6 +913,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--poll", action="store_true", help="only when a look at ESPN is due")
     mode.add_argument("--email", action="store_true", help="email Deadeye's card for the week ahead")
     mode.add_argument("--brief", action="store_true", help="email the Sunday morning brief")
+    mode.add_argument("--predictions", action="store_true",
+                      help="only download The Prediction Tracker's CSV for the week ahead")
     mode.add_argument("--alerts", action="store_true",
                       help="only the deadline reminder (GitHub's cloud job runs this)")
     parser.add_argument("--dry-run", action="store_true",
@@ -921,19 +943,20 @@ def main(argv: list[str] | None = None) -> int:
             _log(f"sunday brief failed: {exc!r}\n{traceback.format_exc()}")
             return 1
 
-    if args.email:
+    if args.email or args.predictions:
         # The poll starts on the same minute: wait for it rather than give up.
+        what = "card email" if args.email else "predictions pull"
         waited = time.monotonic()
         while True:
             with _RunLock(LOCK_FILE) as mine:
                 if mine:
                     try:
-                        return email_card(dry_run=args.dry_run)
+                        return email_card(dry_run=args.dry_run) if args.email else pull_predictions()
                     except Exception as exc:  # noqa: BLE001
-                        _log(f"card email failed: {exc!r}\n{traceback.format_exc()}")
+                        _log(f"{what} failed: {exc!r}\n{traceback.format_exc()}")
                         return 1
             if time.monotonic() - waited > EMAIL_WAIT:
-                _log("card email: another run was still going after four minutes - not sent")
+                _log(f"{what}: another run was still going after four minutes - not done")
                 return 1
             time.sleep(5)
 

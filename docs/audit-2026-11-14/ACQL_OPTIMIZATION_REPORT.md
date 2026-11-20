@@ -136,6 +136,18 @@ Season place and weekly money pull in different directions, and the right mix de
 - **The lined-game board and standing count** (Leverage page). The count is `acql-lined-games-2`, to be read at 100 real lined games; it stands at 41.
 - **Where Deadeye and the line differed** (Report card page): 6 of 105 compared games, 3 right each way.
 
+## 6b. The crowd guess before the sheet (measured 2026-11-15)
+
+Before each week's sheet arrives, the planner, the Leverage chase card and the Big Loser crowd estimates lean on `crowd.py`'s guess of how the pool will split. Its own report card (Insights) showed it missing the real split by 14-17% a game in weeks 8-10, against 6-9% for the plain curve. The cause: before the sheet no game has a pool line, so a heavy favourite is guessed as a straight game. Graded forward (each week from the sheets before it only), weeks 2-10, 134 games:
+
+| The learned model, given | Miss a game |
+|---|---:|
+| no pool lines (what it does now before the sheet) | 15.0% |
+| the commissioner's usual line (next whole number above the spread, 6.5+) | **9.4%** |
+| the real pool line | 9.2% |
+
+The usual-line habit matched the sheet on whether a game was lined in 132 of 134 games. Filling it in before the sheet would remove most of the error. It changes what the long-shot and chase cards recommend, so it is your call; not changed.
+
 ## 7. Findings in one place
 
 1. The market card, Deadeye's card and your card are within two picks of each other on the weeks with a real record. No strategy has separated itself in 72 games.

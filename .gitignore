@@ -17,6 +17,8 @@ data/*.xls
 data/*.xlsx
 data/*.xlsm
 !data/README.md
+# Pulled from the ACQL site by acql/feeds/poolsite.py (pool members' names)
+data/pool-inbox/
 
 # OS noise
 .DS_Store

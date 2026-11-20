@@ -319,6 +319,9 @@ class Season:  # noqa: D101
     computed_winnings: list[int] = field(default_factory=list)
     # True when the season Won/Paid/Net totals were worked out here too.
     computed_totals: bool = False
+    #: Weeks stats.xls paid out but hadn't charged (analytics.fill_missing_charges):
+    #: their games behind were added to -PTS and NET here.
+    charged_weeks: list[int] = field(default_factory=list)
     #: The NFL season results were looked up for (results.py), the weeks the
     #: scoreboard was asked about on this load, and the weeks built from the
     #: pool's pick sheets rather than the workbook.

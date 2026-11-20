@@ -157,6 +157,7 @@ def load_season(settings: Settings, aliases: AliasTable | None = None, *,
     # payout rule is arithmetic on the scores, so any week the files have not
     # priced is worked out here rather than shown as nothing.
     season.computed_winnings = analytics.fill_winnings(season)
+    analytics.fill_missing_charges(season)      # an export that paid a week but didn't bill it
     season.warnings.extend(_coverage_warnings(season, sources))
 
     if not season.current_week:

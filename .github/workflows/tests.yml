@@ -128,6 +128,9 @@ jobs:
       - name: Explain This (metric registry, evidence, honesty rules)
         run: python tests/test_explain.py
 
+      - name: ACQL site puller (picks.xls / stats.xls inbox)
+        run: python tests/test_poolsite.py
+
       - name: What each card won, lined games, where the models changed a side
         run: python tests/test_phase2.py
 

@@ -17,6 +17,16 @@
 #    ACQL Sunday brief   Sun at 9:00 AM: the week's top calls, line moves
 #                        since open and the odds budget, emailed to you -
 #                        from stored lines only, so it costs no requests.
+#    ACQL Pool files     checks every 15 minutes, goes online only when due:
+#                        picks.xls at the week's first kickoff, stats.xls
+#                        18 hours after the last game. Keeps each new copy in
+#                        data\pool-inbox (not read by the app or website).
+#                        Log: data\pool-inbox\pull-log.txt
+#    ACQL Predictions    Tue, Wed and Thu at 1:00 PM: The Prediction
+#                        Tracker's CSV (nflpredictions.csv, from
+#                        prednfl.html) for the week ahead, into the
+#                        predictions folder - kept only once it is that
+#                        week's games, never after the week locks.
 #    ACQL Overnight      Fri at 3:00 AM: the research ground's overnight run
 #                        (python -m acql.training overnight --email) - the
 #                        saved record, the pre-registered tests, the locks,
@@ -32,7 +42,7 @@ param([switch]$Remove)
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$names = "ACQL Daily", "ACQL Game-day poll", "ACQL Deadeye email", "ACQL Training", "ACQL Sunday brief", "ACQL Overnight"
+$names = "ACQL Daily", "ACQL Game-day poll", "ACQL Deadeye email", "ACQL Training", "ACQL Sunday brief", "ACQL Pool files", "ACQL Predictions", "ACQL Overnight"
 
 foreach ($name in $names) {
     Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
@@ -87,6 +97,21 @@ Register-ScheduledTask -TaskName "ACQL Sunday brief" -Action $brief -Settings $w
     -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 9:00AM) `
     -Description "ACQL Dashboard: Sunday's top calls, line moves and odds budget, emailed to you." | Out-Null
 
+# The commissioner's files: a 15-minute check that only goes online when one is due.
+$poolfiles = New-ScheduledTaskAction -Execute $python -Argument "-m acql.feeds.poolsite --scheduled" -WorkingDirectory $root
+$every15 = New-ScheduledTaskTrigger -Daily -At 12:00AM
+$every15.Repetition = (New-ScheduledTaskTrigger -Once -At 12:00AM `
+    -RepetitionInterval (New-TimeSpan -Minutes 15) -RepetitionDuration (New-TimeSpan -Hours 24)).Repetition
+Register-ScheduledTask -TaskName "ACQL Pool files" -Action $poolfiles -Settings $settings `
+    -Trigger $every15 `
+    -Description "ACQL Dashboard: new picks.xls / stats.xls from the ACQL site, into data\pool-inbox." | Out-Null
+
+# The Prediction Tracker's CSV: woken for, so a sleeping PC still pulls it.
+$preds = New-ScheduledTaskAction -Execute $python -Argument "-m acql.headless --predictions" -WorkingDirectory $root
+Register-ScheduledTask -TaskName "ACQL Predictions" -Action $preds -Settings $wake `
+    -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday, Wednesday, Thursday -At 1:00PM) `
+    -Description "ACQL Dashboard: The Prediction Tracker's NFL predictions CSV for the week ahead." | Out-Null
+
 # The research ground's overnight run: woken for, Friday at 3 am, so the summary is in the inbox by morning.
 $night = New-ScheduledTaskAction -Execute $python -Argument "-m acql.training overnight --email" -WorkingDirectory $root
 $long = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
@@ -102,5 +127,7 @@ Write-Host "    ACQL Game-day poll  Thu/Sun/Mon, every 10 min, 9 AM - midnight"
 Write-Host "    ACQL Deadeye email  Tue/Wed/Thu at 12:00 noon"
 Write-Host "    ACQL Training       Tue/Wed/Thu at 12:30 PM"
 Write-Host "    ACQL Sunday brief   Sun at 9:00 AM"
+Write-Host "    ACQL Pool files     picks at first kickoff, stats 18h after the last game"
+Write-Host "    ACQL Predictions    Tue/Wed/Thu at 1:00 PM"
 Write-Host "    ACQL Overnight      Fri at 3:00 AM"
 Write-Host "  Runs while you're signed in to Windows. Log: data\acql-log.txt"

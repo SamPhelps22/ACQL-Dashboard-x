@@ -1192,3 +1192,60 @@ def fill_winnings(season: Season) -> list[int]:
             person.net_points = round(person.points_won - person.points_paid, 2)
         season.computed_totals = True
     return computed
+
+
+def fill_missing_charges(season: Season) -> list[int]:
+    """Charge the weeks stats.xls paid out but didn't bill anyone for.
+
+    stats.xls's -PTS is the buy-in plus a dollar a game behind the top card,
+    every week. The week 10 export (2026) put the week's pot into the winners'
+    +PTS but left everyone's -PTS where week 9 had it, so the pool's money
+    stopped adding up by exactly that pot. This finds the last week -PTS
+    covers - every coach must match it to the cent, or nothing is touched -
+    and, when +PTS already includes later weeks, takes those weeks' games
+    behind off -PTS and NET. Returns the weeks it charged.
+    """
+    people = [p for p in season.players.values() if p.has_totals]
+    weeks = official_money_weeks(season)
+    if not people or not weeks:
+        return []
+    behind: dict[int, dict[str, float]] = {}
+    for number in weeks:
+        scores = official_scores(season, number)
+        if not scores:
+            return []
+        top = max(scores.values())
+        behind[number] = {k: float(top - v) for k, v in scores.items()}
+
+    def billed_through(person: Player) -> set[int]:
+        """Every week -PTS could be billed through (a coach 0 behind fits several)."""
+        due, fits = season.buy_in, set()
+        for number in [0, *weeks]:
+            due += behind[number].get(person.key, 0.0) if number else 0.0
+            if abs(-person.points_paid - due) < 0.005:
+                fits.add(number)
+        return fits
+
+    common = set.intersection(*(billed_through(p) for p in people))
+    if not common:
+        return []                       # not one clean pattern: leave the official figures alone
+    through = max(common)
+    missing = [n for n in weeks if n > through]
+    if not missing:
+        return []
+    # Only when the winners were already paid for those weeks: +PTS must hold them.
+    for p in people:
+        paid_out = sum(v for n, v in p.weekly_winnings.items() if n <= weeks[-1]) + p.pie_splits
+        if abs(p.points_won - paid_out) > 0.005:
+            return []
+    for p in people:
+        extra = sum(behind[n].get(p.key, 0.0) for n in missing)
+        p.points_paid = round(p.points_paid - extra, 2)
+        p.net_points = round(p.points_paid + p.points_won, 2)
+    total = sum(sum(behind[n].values()) for n in missing)
+    label = ", ".join(str(n) for n in missing)
+    season.warnings.append(
+        f"Week {label}: stats.xls paid the winners but hadn't charged anyone their games behind; "
+        f"-PTS and NET include the ${total:g} here.")
+    season.charged_weeks = missing
+    return missing

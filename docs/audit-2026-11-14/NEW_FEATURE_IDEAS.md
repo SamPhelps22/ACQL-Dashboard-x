@@ -22,9 +22,9 @@ Ordered by expected value for the effort.
 | 9 | 1. Disagreement ledger (**built 2026-11-15**) | S | P2 |
 | 10 | 26. Model comparison centre (**built 2026-11-15**, Model Lab > Long run) | M | P2 |
 | 11 | 13. Slate difficulty and expected top score | S | P2 |
-| 12 | 22. Thursday-to-kickoff line movement report | S | P2 |
+| 12 | 22. Thursday-to-kickoff line movement report (**largely exists**: `model/closing.py`, the Model Lab's closing-line value card) | S | P2 |
 | 13 | 27. Weekly intelligence briefing, one page | S | P2 |
-| 14 | 14. Crowd model report card | S | P2 |
+| 14 | 14. Crowd model report card (**already existed**: `pool/crowdcard.py`, on Insights - missed by this list) | S | P2 |
 | 15 | 24. Source validation at intake, shown | S-M | P2 |
 | 16 | 9. Site pool numbers from Python | M | P2 |
 | 17 | 15. Season-race planner modes | M | P3 |

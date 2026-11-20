@@ -268,6 +268,50 @@ class StatsMoney(Scratch):
         analytics.fill_winnings(s)
         self.assertEqual(s.players["ann"].weekly_winnings[1], 3.0)
 
+    def _unbilled_week_2(self):
+        """The week 10 export's slip: week 2's pot paid to +PTS, week 2 not charged to -PTS."""
+        s = make_season()
+        top = max(p.weekly_wins[2] for p in s.players.values())
+        owed = {k: top - p.weekly_wins[2] for k, p in s.players.items()}
+        for k, p in s.players.items():
+            p.points_paid += owed[k]
+            p.net_points = p.points_paid + p.points_won
+        return s, owed
+
+    def test_unbilled_week_is_charged(self):
+        from acql import analytics
+        s, owed = self._unbilled_week_2()
+        want = {k: make_season().players[k].net_points for k in s.players}
+        self.assertTrue(engine.run(ctx(s), only=("money",)).findings)       # out of balance before
+        self.assertEqual(analytics.fill_missing_charges(s), [2])
+        self.assertEqual({k: p.net_points for k, p in s.players.items()}, want)
+        self.assertEqual(s.charged_weeks, [2])
+        self.assertTrue(any("hadn't charged anyone" in w for w in s.warnings))
+        self.assertEqual([f.title for f in engine.run(ctx(s), only=("money",)).findings if f.open], [])
+
+    def test_fully_billed_export_is_left_alone(self):
+        from acql import analytics
+        s = make_season()
+        before = {k: (p.points_paid, p.net_points) for k, p in s.players.items()}
+        self.assertEqual(analytics.fill_missing_charges(s), [])
+        self.assertEqual({k: (p.points_paid, p.net_points) for k, p in s.players.items()}, before)
+
+    def test_mixed_billing_is_left_alone(self):
+        from acql import analytics
+        s, owed = self._unbilled_week_2()
+        payer = next(k for k, v in owed.items() if v)
+        s.players[payer].points_paid -= owed[payer]          # this coach was billed, the others not
+        before = {k: p.points_paid for k, p in s.players.items()}
+        self.assertEqual(analytics.fill_missing_charges(s), [])
+        self.assertEqual({k: p.points_paid for k, p in s.players.items()}, before)
+
+    def test_unpaid_week_is_not_charged(self):
+        from acql import analytics
+        s, _ = self._unbilled_week_2()
+        for p in s.players.values():                          # week 2 not in +PTS either
+            p.points_won -= p.weekly_winnings.get(2, 0.0)
+        self.assertEqual(analytics.fill_missing_charges(s), [])
+
 
 class SidePools(Scratch):
     def test_survivor_alive_after_a_loss(self):
