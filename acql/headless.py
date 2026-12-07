@@ -976,8 +976,8 @@ def main(argv: list[str] | None = None) -> int:
             _log(f"run failed: {exc!r}\n{traceback.format_exc()}")
             return 1
         finally:
-            # the locked copy GitHub sends from, at most hourly (nothing until a key is made)
-            if not args.dry_run and not snapshot.in_cloud():
+            # the locked copy GitHub sends from, at most hourly - only while GitHub sends
+            if not args.dry_run and not snapshot.in_cloud() and snapshot.cloud_sends():
                 snapshot.upload_quietly()
 
 
